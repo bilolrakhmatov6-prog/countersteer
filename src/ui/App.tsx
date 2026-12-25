@@ -1,0 +1,17 @@
+import { useEffect } from 'react';
+import { poke } from '../game/Game';
+import { Btn, useGame, useUi, useWide } from './kit';
+import { Garage } from './Garage';
+import { Challenges, Lobby, Menu, Modes, Profile, RiderScreen, SettingsPanel, Setup } from './Menus';
+import { Hud, Pause, ResultsView } from './Hud';
+/** Let a controller drive the menus: d-pad or stick moves focus, A selects, B goes back. */
+function usePadNav(active: boolean) { useEffect(() => { if (!active) return; let id = 0, was = '', rep = 0; const f = (now: number) => { id = requestAnimationFrame(f); const p = [...(navigator.getGamepads?.() ?? [])].find((x) => x?.connected); if (!p) return; const y = p.axes[1] ?? 0, x = p.axes[0] ?? 0, b = (i: number) => p.buttons[i]?.pressed, k = b(0) ? 'a' : b(1) ? 'b' : b(12) || y < -0.6 ? 'u' : b(13) || y > 0.6 ? 'd' : b(14) || x < -0.6 ? 'l' : b(15) || x > 0.6 ? 'r' : ''; if (k === was && (now < rep || k === 'a' || k === 'b')) return; rep = now + (k === was ? 110 : 380); was = k; if (!k) return; const els = [...document.querySelectorAll<HTMLElement>('#ui button:not(:disabled), #ui input, #ui select')].filter((e) => e.offsetParent), cur = document.activeElement as HTMLElement, i = els.indexOf(cur); if (k === 'a') cur?.click(); else if (k === 'b') dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' })); else if ((k === 'l' || k === 'r') && cur instanceof HTMLInputElement && cur.type === 'range') { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; set.call(cur, String(+cur.value + (k === 'r' ? 1 : -1) * (+cur.step || 0.01) * (+cur.step < 0.05 ? 5 : 1))); cur.dispatchEvent(new Event('input', { bubbles: true })); } else els[(i + (k === 'u' || k === 'l' ? -1 : 1) + els.length) % els.length]?.focus(); }; id = requestAnimationFrame(f); return () => cancelAnimationFrame(id); }, [active]); }
+export function App() {
+  const g = useGame(), u = useUi(), wide = useWide(), s = u.screen; usePadNav(s !== 'ride' || u.paused); useEffect(() => { const side = s !== 'menu'; g.studio.shift = wide ? (side ? -0.34 : -0.3) : 0; g.studio.shiftY = wide ? (s === 'garage' ? -0.36 : 0) : s === 'menu' ? -0.24 : -0.42; g.studio.zoom = wide ? (s === 'garage' ? 1.5 : s === 'rider' ? 1.3 : 1) : 1.35; }, [s, wide, g]);
+  return <div id="ui" className={`s-${s}`}>
+    {s === 'load' && <div className="load"><h1>Countersteer</h1><div className="meter"><i style={{ width: `${u.load.p * 100}%` }} /></div><p>{u.load.label}</p>{u.load.tip && <p className="tip">{u.load.tip}</p>}</div>}
+    {s === 'menu' && <Menu />}{s === 'garage' && <Garage />}{s === 'modes' && <Modes />}{s === 'setup' && u.session && <Setup />}{s === 'rider' && <RiderScreen />}{s === 'profile' && <Profile />}{s === 'settings' && <SettingsPanel back={() => poke({ screen: 'menu' })} />}{s === 'lobby' && <Lobby />}{s === 'challenges' && <Challenges />}{(s === 'ride' || s === 'results') && <Hud />}{s === 'ride' && u.paused && <Pause />}{s === 'results' && <ResultsView />}
+    <div className="toasts" aria-live="polite">{u.toasts.map((t) => <div key={t.id} className={t.big ? 'big' : ''}><b>{t.text}</b>{t.sub && <span>{t.sub}</span>}</div>)}</div>
+    {u.error && <div className="veil"><section className="sheet" role="alertdialog" aria-label="Problem"><h1>Something went wrong</h1><p>{u.error}</p><div className="acts"><Btn kind="red" onClick={() => location.reload()}>Reload</Btn><Btn onClick={() => poke({ error: '' })}>Dismiss</Btn></div></section></div>}
+  </div>;
+}
