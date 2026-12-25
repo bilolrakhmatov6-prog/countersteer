@@ -9,6 +9,6 @@ const g = JSON.parse(fs.readFileSync(process.argv[2])), out = [];
 for (const f of g.features) { const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates; for (const p of polys) { const ring = p[0].map(pr); if (area(ring) < 9000) continue; const h = ring.length >> 1, s = [...dp(ring.slice(0, h + 1), 4).slice(0, -1), ...dp(ring.slice(h), 4)]; out.push({ b: f.properties.name ?? f.properties.BoroName, p: s.flat().map((v) => Math.round(v)) }); } }
 const extra = (b, pts) => out.push({ b, p: pts.map(pr).flat().map(Math.round) });
 extra('New Jersey', [[-73.905, 40.93], [-73.948, 40.866], [-73.963, 40.848], [-73.985, 40.822], [-74.012, 40.785], [-74.025, 40.757], [-74.031, 40.735], [-74.037, 40.712], [-74.062, 40.688], [-74.1, 40.664], [-74.15, 40.652], [-74.2, 40.66], [-74.28, 40.66], [-74.28, 40.93]]);
-extra('Long Island', [[-73.752, 40.6], [-73.728, 40.655], [-73.722, 40.72], [-73.7, 40.745], [-73.75, 40.78], [-73.735, 40.82], [-73.7, 40.85], [-73.655, 40.85], [-73.655, 40.6]]);
+extra('Long Island', [[-73.79, 40.598], [-73.79, 40.655], [-73.76, 40.72], [-73.74, 40.745], [-73.75, 40.78], [-73.735, 40.82], [-73.7, 40.85], [-73.655, 40.85], [-73.655, 40.6]]);
 extra('Liberty Island', [[-74.0468, 40.6912], [-74.0425, 40.6912], [-74.0425, 40.6878], [-74.0468, 40.6878]]);
 process.stdout.write(JSON.stringify({ lon: LON, lat: LAT, kx, kz, land: out }));
