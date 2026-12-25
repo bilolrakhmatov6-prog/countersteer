@@ -266,7 +266,7 @@ export class Motorcycle {
         let cap = m * GRAV * h * [0.42, 0.6, 0.85][A.level] * s.stability; if (av < 3) cap = m * GRAV * h * 0.9;
         this.T.addScaledVector(this.fwd, clamp(tau, -cap, cap));
         this.T.y -= (this.ang.y) * s.iyy * (gF && !gR ? 9 : 1.6 + 5 * c.brake * [0.3, 1, 1.4][A.level]); // tyre scrub torque
-        if (gF && !gR && v > 1.5) { const va = Math.atan2(this.vel.x, this.vel.z), dh = Math.atan2(Math.sin(va - this.heading()), Math.cos(va - this.heading())); this.T.y += clamp(s.iyy * 70 * dh, -400, 400) * [0.6, 1, 1.3][A.level]; } // rider keeps a stoppie straight with the bars
+        if (gF && !gR && v > 1.5) { const va = Math.atan2(this.vel.x, this.vel.z), dh = Math.atan2(Math.sin(va - this.heading()), Math.cos(va - this.heading())); this.T.y += clamp(s.iyy * 170 * dh, -900, 900) * [0.6, 1, 1.3][A.level]; } // rider keeps a stoppie straight with the bars
         const pr = this.pitchRate();
         this.T.addScaledVector(this.left, s.riderKg * GRAV * 0.24 * this.riderShift + (gF && gR ? 0 : pr * s.ixx * (A.level ? 2.2 : 0.8)));
       } else {
