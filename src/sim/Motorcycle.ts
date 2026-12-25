@@ -317,7 +317,7 @@ export class Motorcycle {
     else if (up < 0.18 && this.air < 0.15) why = 'Tipped over';
     else if (this.pitch > 1.3 && this.air < 0.1) why = 'Looped out';
     else if (this.pitch < -1.25 && this.air < 0.1) why = 'Over the bars';
-    else if ((this.front.s >= this.spec.travF * 1.035 || this.rear.s >= this.spec.travR * 1.035) && Math.max(this.front.load, this.rear.load) > this.spec.mass * GRAV * [9, 11.5, 13.5][this.assists.level]) why = 'Landed too hard';
+    else if ((this.front.s >= this.spec.travF * 1.035 || this.rear.s >= this.spec.travR * 1.035) && Math.max(this.front.load, this.rear.load) > this.spec.mass * GRAV * [9, 13, 18][this.assists.level] * (1 + 0.45 * clamp((this.spec.travF - 0.13) / 0.18))) why = 'Landed too hard';
     else if (Math.min(this.front.depth, this.rear.depth) > 1.05) why = 'Engine drowned';
     if (why) this.crash(why);
   }
