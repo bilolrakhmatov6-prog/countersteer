@@ -15,20 +15,20 @@ export interface Spec {
 }
 interface Geo { cg: number; cz: number; rake: number; rF: number; rR: number; w: number; tF: number; tR: number; cda: number; lean: number; rate: number; steer: number; brake: number; spread: number; tire: TireId; sag: number; }
 const G: Record<Category, Geo> = {
-  sport: { cg: .60, cz: 0, rake: 24.5, rF: .3, rR: .315, w: .16, tF: .12, tR: .125, cda: .36, lean: 52, rate: 1, steer: 30, brake: 1.05, spread: 2.55, tire: 'street', sag: .3 },
-  supersport: { cg: .61, cz: .02, rake: 23.5, rF: .3, rR: .32, w: .18, tF: .12, tR: .12, cda: .32, lean: 56, rate: 1.1, steer: 27, brake: 1.15, spread: 2.35, tire: 'street', sag: .28 },
-  superbike: { cg: .61, cz: .03, rake: 23.8, rF: .3, rR: .325, w: .2, tF: .12, tR: .12, cda: .31, lean: 57, rate: 1.1, steer: 27, brake: 1.2, spread: 2.05, tire: 'street', sag: .28 },
-  naked: { cg: .60, cz: 0, rake: 24.5, rF: .3, rR: .318, w: .18, tF: .13, tR: .13, cda: .43, lean: 52, rate: 1.05, steer: 33, brake: 1.08, spread: 2.5, tire: 'street', sag: .3 },
+  sport: { cg: .65, cz: 0, rake: 24.5, rF: .3, rR: .315, w: .16, tF: .12, tR: .125, cda: .36, lean: 52, rate: 1, steer: 30, brake: 1.05, spread: 2.55, tire: 'street', sag: .3 },
+  supersport: { cg: .66, cz: .02, rake: 23.5, rF: .3, rR: .32, w: .18, tF: .12, tR: .12, cda: .32, lean: 56, rate: 1.1, steer: 27, brake: 1.15, spread: 2.35, tire: 'street', sag: .28 },
+  superbike: { cg: .67, cz: .03, rake: 23.8, rF: .3, rR: .325, w: .2, tF: .12, tR: .12, cda: .31, lean: 57, rate: 1.1, steer: 27, brake: 1.2, spread: 2.05, tire: 'street', sag: .28 },
+  naked: { cg: .67, cz: 0, rake: 24.5, rF: .3, rR: .318, w: .18, tF: .13, tR: .13, cda: .43, lean: 52, rate: 1.05, steer: 33, brake: 1.08, spread: 2.5, tire: 'street', sag: .3 },
   adventure: { cg: .68, cz: -.02, rake: 26.5, rF: .34, rR: .33, w: .15, tF: .22, tR: .215, cda: .52, lean: 46, rate: .85, steer: 40, brake: 1, spread: 2.9, tire: 'dual', sag: .32 },
   touring: { cg: .57, cz: -.03, rake: 27.5, rF: .31, rR: .325, w: .19, tF: .125, tR: .125, cda: .55, lean: 44, rate: .72, steer: 36, brake: 1, spread: 2.7, tire: 'street', sag: .32 },
   cruiser: { cg: .5, cz: -.07, rake: 30, rF: .32, rR: .33, w: .2, tF: .13, tR: .1, cda: .52, lean: 36, rate: .72, steer: 36, brake: .85, spread: 2.7, tire: 'street', sag: .32 },
-  classic: { cg: .57, cz: -.02, rake: 27, rF: .325, rR: .325, w: .13, tF: .125, tR: .1, cda: .47, lean: 43, rate: .88, steer: 38, brake: .72, spread: 2.4, tire: 'street', sag: .32 },
-  modern: { cg: .58, cz: -.01, rake: 25, rF: .3, rR: .318, w: .18, tF: .13, tR: .13, cda: .45, lean: 49, rate: 1, steer: 35, brake: 1.05, spread: 2.5, tire: 'street', sag: .3 },
+  classic: { cg: .61, cz: -.02, rake: 27, rF: .325, rR: .325, w: .13, tF: .125, tR: .1, cda: .47, lean: 43, rate: .88, steer: 38, brake: .72, spread: 2.4, tire: 'street', sag: .32 },
+  modern: { cg: .65, cz: -.01, rake: 25, rF: .3, rR: .318, w: .18, tF: .13, tR: .13, cda: .45, lean: 49, rate: 1, steer: 35, brake: 1.05, spread: 2.5, tire: 'street', sag: .3 },
   custom: { cg: .55, cz: -.05, rake: 28, rF: .33, rR: .325, w: .16, tF: .12, tR: .1, cda: .5, lean: 42, rate: .85, steer: 36, brake: .85, spread: 2.5, tire: 'street', sag: .3 },
   trail: { cg: .7, cz: -.02, rake: 27.5, rF: .345, rR: .325, w: .12, tF: .26, tR: .26, cda: .48, lean: 47, rate: 1.05, steer: 43, brake: .92, spread: 3.2, tire: 'dual', sag: .33 },
   mx: { cg: .73, cz: -.03, rake: 27, rF: .35, rR: .335, w: .11, tF: .31, tR: .31, cda: .46, lean: 50, rate: 1.25, steer: 43, brake: 1, spread: 2.3, tire: 'mxhard', sag: .33 },
   enduro: { cg: .72, cz: -.03, rake: 27, rF: .35, rR: .33, w: .12, tF: .3, tR: .31, cda: .47, lean: 49, rate: 1.2, steer: 45, brake: .98, spread: 3.3, tire: 'enduro', sag: .34 },
-  supermoto: { cg: .68, cz: 0, rake: 26, rF: .3, rR: .31, w: .15, tF: .26, tR: .26, cda: .43, lean: 54, rate: 1.3, steer: 43, brake: 1.12, spread: 2.5, tire: 'street', sag: .3 },
+  supermoto: { cg: .72, cz: 0, rake: 26, rF: .3, rR: .31, w: .15, tF: .26, tR: .26, cda: .43, lean: 54, rate: 1.3, steer: 43, brake: 1.12, spread: 2.5, tire: 'street', sag: .3 },
   pit: { cg: .62, cz: -.02, rake: 25, rF: .24, rR: .215, w: .075, tF: .17, tR: .16, cda: .42, lean: 47, rate: 1.35, steer: 45, brake: .9, spread: 2.6, tire: 'mxhard', sag: .34 },
 };
 const D = Math.PI / 180;
