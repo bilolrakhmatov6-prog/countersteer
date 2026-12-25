@@ -2,17 +2,23 @@
  * Motorcycle catalogue. Names are used descriptively; the 3D models are original procedural designs and the figures are
  * approximate public specifications, rounded for simulation use.
  */
-export type Category = 'sport' | 'supersport' | 'superbike' | 'naked' | 'adventure' | 'touring' | 'cruiser' | 'classic' | 'modern' | 'custom' | 'trail' | 'mx' | 'enduro' | 'supermoto' | 'pit';
+export type Category = 'sport' | 'supersport' | 'superbike' | 'naked' | 'adventure' | 'touring' | 'cruiser' | 'classic' | 'modern' | 'custom' | 'trail' | 'mx' | 'enduro' | 'supermoto' | 'pit' | 'sportquad' | 'racequad' | 'trailquad' | 'utility' | 'youthquad';
 export type Layout = 'single' | 'single2t' | 'twin' | 'twin270' | 'vtwin' | 'vtwin45' | 'ltwin' | 'boxer' | 'triple' | 'inline4' | 'cross4' | 'v4' | 'ev';
 export const CATEGORY_NAMES: Record<Category, string> = {
   sport: 'Sport', supersport: 'Super sport', superbike: 'Superbike', naked: 'Naked', adventure: 'Adventure', touring: 'Touring', cruiser: 'Cruiser',
   classic: 'Classic', modern: 'Modern', custom: 'Custom', trail: 'Dirt', mx: 'Motocross', enduro: 'Enduro', supermoto: 'Supermoto', pit: 'Pit bike',
+  sportquad: 'Sport quad', racequad: 'Racing quad', trailquad: 'Off-road quad', utility: 'Utility ATV', youthquad: 'Youth quad',
 };
 export interface Bike {
   id: string; brand: string; model: string; year: number; cat: Category; layout: Layout; cc: number; hp: number; hpRpm: number; tq: number; tqRpm: number;
   redline: number; kg: number; wb: number; seat: number; gears: number; top: number; price: number; c1: string; c2: string;
+  /** Four-wheelers only: drivetrain, track widths and tire radii in metres. */
+  quad?: { drive: 'chain' | 'shaft' | 'awd'; trackF: number; trackR: number; rF: number; rR: number; w: number; irs: boolean; cvt: boolean; style: number };
 }
-export const isDirt = (c: Category) => c === 'mx' || c === 'enduro' || c === 'pit' || c === 'trail';
+export type Vehicle = 'moto' | 'dirt' | 'atv';
+export const isQuad = (c: Category) => c === 'sportquad' || c === 'racequad' || c === 'trailquad' || c === 'utility' || c === 'youthquad';
+export const isDirt = (c: Category) => c === 'mx' || c === 'enduro' || c === 'pit' || c === 'trail' || isQuad(c);
+export const isRoad = (c: Category) => ['superbike', 'supersport', 'sport', 'touring', 'cruiser', 'custom', 'classic'].includes(c);
 export const isOffroad = (c: Category) => isDirt(c) || c === 'adventure';
 
 type Row = [string, string, number, Category, Layout, number, number, number, number, number, number, number, number, number, number, number, number, string, string];
@@ -112,9 +118,40 @@ const R: Row[] = [
   ['Countersteer Works', 'Longfork Chopper', 2024, 'custom', 'vtwin45', 1600, 82, 5000, 135, 3000, 5600, 268, 1860, 640, 5, 175, 27500, '#123c4a', '#d8a23a'],
   ['Countersteer Works', 'Street Tracker 700', 2024, 'custom', 'twin270', 689, 78, 9000, 68, 6500, 10200, 172, 1430, 830, 6, 205, 14500, '#efeadc', '#b8401c'],
 ];
+// ATVs: ...the same columns, then drive, front/rear track mm, front/rear tire diameter in inches, tire width mm, independent rear, CVT, body style
+type QRow = [...Row, 'chain' | 'shaft' | 'awd', number, number, number, number, number, boolean, boolean, number];
+const Q: QRow[] = [
+  ['Yamaha', 'Raptor 700R', 2024, 'sportquad', 'single', 686, 47, 6500, 60, 5000, 8500, 191, 1280, 780, 5, 125, 9900, '#0b3fa8', '#f2f2f0', 'chain', 950, 930, 21, 20, 240, false, false, 0],
+  ['Yamaha', 'Banshee 350', 2006, 'sportquad', 'single2t', 347, 38, 8500, 34, 7200, 9600, 182, 1280, 800, 6, 118, 7200, '#f2f2f0', '#0b3fa8', 'chain', 880, 860, 21, 20, 230, false, false, 1],
+  ['Suzuki', 'LT-Z400 QuadSport', 2014, 'sportquad', 'single', 398, 38, 8000, 36, 6500, 9500, 185, 1245, 810, 5, 118, 6900, '#1f4fa3', '#f4d200', 'chain', 925, 900, 21, 20, 230, false, false, 2],
+  ['Honda', 'TRX250X', 2024, 'sportquad', 'single', 229, 19, 7000, 20, 5500, 8500, 172, 1123, 797, 5, 92, 5200, '#d81e21', '#f2f2f0', 'shaft', 810, 790, 22, 20, 220, false, false, 1],
+  ['Honda', 'FourTrax 250R', 1989, 'sportquad', 'single2t', 246, 36, 8000, 33, 7300, 9200, 147, 1230, 760, 6, 115, 8800, '#f2f2f0', '#d81e21', 'chain', 850, 830, 21, 20, 220, false, false, 1],
+  ['Polaris', 'Predator 500', 2006, 'sportquad', 'single', 499, 42, 7600, 44, 6000, 9000, 200, 1283, 810, 5, 120, 6400, '#c8102e', '#1a1a1c', 'chain', 920, 900, 21, 20, 230, false, false, 2],
+  ['Yamaha', 'YFZ450R', 2024, 'racequad', 'single', 449, 45, 9500, 42, 7500, 11200, 184, 1270, 795, 5, 130, 10200, '#0b3fa8', '#101114', 'chain', 1040, 980, 21, 18, 240, false, false, 3],
+  ['Honda', 'TRX450R', 2014, 'racequad', 'single', 449, 44, 9000, 42, 7000, 10800, 174, 1275, 830, 5, 128, 8900, '#d81e21', '#f2f2f0', 'chain', 1010, 970, 22, 20, 230, false, false, 2],
+  ['Suzuki', 'LT-R450 QuadRacer', 2009, 'racequad', 'single', 450, 45, 9500, 43, 7600, 11000, 178, 1273, 780, 5, 130, 8700, '#f4d200', '#1f4fa3', 'chain', 1060, 1000, 20, 18, 240, false, false, 3],
+  ['Kawasaki', 'KFX450R', 2014, 'racequad', 'single', 449, 45, 9400, 42, 7400, 11000, 180, 1275, 800, 5, 129, 8600, '#3fae2a', '#111214', 'chain', 1010, 980, 21, 18, 240, false, false, 0],
+  ['KTM', '450 SX ATV', 2010, 'racequad', 'single', 449, 48, 9500, 45, 7500, 11300, 166, 1270, 805, 5, 134, 11500, '#f26a10', '#12141a', 'chain', 1070, 1000, 20, 18, 240, false, false, 3],
+  ['Can-Am', 'DS 450 X mx', 2014, 'racequad', 'single', 449, 46, 9500, 43, 7600, 11200, 169, 1270, 790, 5, 131, 9900, '#f4c400', '#1a1a1c', 'chain', 1070, 1000, 20, 18, 240, false, false, 3],
+  ['Can-Am', 'Renegade X mr 1000R', 2024, 'trailquad', 'vtwin', 976, 91, 7500, 91, 5500, 8200, 372, 1410, 877, 1, 132, 17300, '#f4c400', '#1a1a1c', 'awd', 990, 970, 27, 27, 280, true, true, 4],
+  ['Polaris', 'Scrambler XP 1000 S', 2024, 'trailquad', 'twin', 952, 89, 7300, 88, 5500, 8200, 396, 1448, 930, 1, 130, 16000, '#c8102e', '#1a1a1c', 'awd', 1160, 1150, 27, 27, 280, true, true, 4],
+  ['Yamaha', 'Grizzly 700 EPS', 2024, 'utility', 'single', 686, 46, 6200, 58, 5200, 7800, 314, 1250, 860, 1, 108, 11300, '#4f5b3a', '#1b1c1f', 'awd', 940, 920, 26, 26, 260, true, true, 5],
+  ['Honda', 'FourTrax Rubicon 520', 2024, 'utility', 'single', 518, 36, 6000, 46, 4800, 7000, 320, 1295, 870, 5, 96, 9900, '#9b1a1c', '#1b1c1f', 'awd', 925, 915, 25, 25, 250, true, false, 5],
+  ['Suzuki', 'KingQuad 750AXi', 2024, 'utility', 'single', 722, 48, 6500, 59, 5000, 7900, 306, 1285, 920, 1, 106, 10800, '#5a3a20', '#1b1c1f', 'awd', 930, 915, 25, 25, 260, true, true, 6],
+  ['Kawasaki', 'Brute Force 750', 2024, 'utility', 'vtwin', 749, 50, 6750, 58, 4750, 8000, 319, 1283, 914, 1, 112, 11000, '#2d5d2a', '#1b1c1f', 'awd', 930, 915, 25, 25, 260, true, true, 6],
+  ['Polaris', 'Sportsman 570', 2024, 'utility', 'single', 567, 44, 7000, 48, 5000, 8000, 326, 1283, 858, 1, 105, 8000, '#3a4a5c', '#1b1c1f', 'awd', 1020, 1010, 25, 25, 260, true, true, 6],
+  ['CFMOTO', 'CFORCE 600', 2024, 'utility', 'single', 580, 41, 6800, 48, 5500, 7800, 353, 1301, 890, 1, 100, 7400, '#1f6e8c', '#1b1c1f', 'awd', 985, 965, 25, 25, 260, true, true, 5],
+  ['Yamaha', 'Raptor 110', 2024, 'youthquad', 'single', 112, 7.5, 7500, 8, 5500, 8800, 109, 1000, 640, 1, 55, 3300, '#0b3fa8', '#f2f2f0', 'chain', 710, 690, 18, 17, 180, false, true, 1],
+  ['Honda', 'TRX90X', 2024, 'youthquad', 'single', 86, 6.5, 7000, 7, 5000, 8300, 118, 990, 630, 4, 52, 3400, '#d81e21', '#f2f2f0', 'chain', 680, 660, 19, 18, 180, false, false, 1],
+  ['Kawasaki', 'KFX90', 2024, 'youthquad', 'single', 89, 7, 7500, 7, 5500, 8800, 122, 980, 650, 1, 54, 3100, '#3fae2a', '#1a1a1a', 'chain', 690, 670, 19, 18, 180, false, true, 0],
+  ['Can-Am', 'DS 70', 2024, 'youthquad', 'single', 70, 5, 7000, 5.5, 5000, 8200, 117, 930, 600, 1, 42, 2900, '#f4c400', '#1a1a1c', 'chain', 680, 660, 17, 16, 170, false, true, 2],
+];
 const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 export const BIKES: Bike[] = R.map(([brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb, seat, gears, top, price, c1, c2]) =>
   ({ id: slug(`${brand}-${model}`), brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb: wb / 1000, seat: seat / 1000, gears, top, price, c1, c2 }));
+for (const r of Q) { const [brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb, seat, gears, top, price, c1, c2, drive, tf, tr, df, dr, w, irs, cvt, style] = r; BIKES.push({ id: slug(`${brand}-${model}`), brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb: wb / 1000, seat: seat / 1000, gears, top, price, c1, c2, quad: { drive, trackF: tf / 1000, trackR: tr / 1000, rF: df * 0.0127, rR: dr * 0.0127, w: w / 1000, irs, cvt, style } }); }
+/** Which control layout a vehicle uses. */
+export const vehicleOf = (b: Bike): Vehicle => (b.quad ? 'atv' : isDirt(b.cat) || b.cat === 'supermoto' ? 'dirt' : 'moto');
 export const BIKE_BY_ID = new Map(BIKES.map((b) => [b.id, b]));
 export const bikeById = (id: string): Bike => BIKE_BY_ID.get(id) ?? BIKES[1];
 export const BRANDS = [...new Set(BIKES.map((b) => b.brand))];

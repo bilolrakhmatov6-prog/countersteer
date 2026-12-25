@@ -3,7 +3,8 @@ import { Vector3 } from 'three';
 import { bikeById } from '../src/data/bikes';
 import { stockBuild } from '../src/data/parts';
 import { resolveSpec } from '../src/sim/spec';
-import { Motorcycle, type GroundModel } from '../src/sim/Motorcycle';
+import type { GroundModel, Motorcycle } from '../src/sim/Motorcycle';
+import { makeVehicle } from '../src/sim/Quad';
 import { Surf } from '../src/sim/surfaces';
 
 export const DT = 1 / 240;
@@ -13,7 +14,7 @@ export const flat = (surf = Surf.Asphalt, h = (_x: number, _z: number) => 0, sin
 });
 export function make(id: string, g = flat(), level = 1) {
   const w = new RAPIER.World({ x: 0, y: -9.81, z: 0 }); w.timestep = DT; w.integrationParameters.numSolverIterations = 4;
-  const m = new Motorcycle(w, g, resolveSpec(stockBuild(bikeById(id)))); m.assists.level = level; m.reset(0, 0, 0, 0);
+  const m = makeVehicle(w, g, resolveSpec(stockBuild(bikeById(id)))); m.assists.level = level; m.reset(0, 0, 0, 0);
   const run = (t: number, f?: (m: Motorcycle, t: number) => void) => { for (let i = 0; i < t / DT; i++) { f?.(m, i * DT); m.pre(DT); w.step(); m.post(DT); } };
   return { m, run, w };
 }

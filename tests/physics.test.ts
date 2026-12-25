@@ -17,9 +17,9 @@ describe('motorcycle dynamics', () => {
     run(12, (b, t) => { b.c.throttle = 1; if (!t100 && b.speed > 27.8) t100 = t; });
     console.log('Panigale 0-100', t100.toFixed(2), 'v12', (m.speed * 3.6).toFixed(0), 'gear', m.gear, m.crashReason);
     expect(m.crashed).toBe(false); expect(t100).toBeGreaterThan(2); expect(t100).toBeLessThan(5); expect(m.speed * 3.6).toBeGreaterThan(210);
-    m.reset(0, 0, 0, 0, 27.8); const z0 = m.pos.z; run(6, (b) => { b.c.throttle = 0; b.c.brake = 1; }); console.log('brake 100-0 m', (m.pos.z - z0).toFixed(1), m.crashReason);
+    m.reset(0, 0, 0, 0, 27.8); const z0 = m.pos.z; run(6, (b) => { b.c.throttle = 0; b.c.front = b.c.rear = 1; }); console.log('brake 100-0 m', (m.pos.z - z0).toFixed(1), m.crashReason);
     expect(m.crashed).toBe(false); expect(m.pos.z - z0).toBeLessThan(65);
-    m.c.brake = 0; m.reset(0, 0, 0, 0, 25); run(4, (b) => { b.c.steer = 1; b.c.throttle = b.speed < 25 ? 0.5 : 0; });
+    m.c.front = m.c.rear = 0; m.reset(0, 0, 0, 0, 25); run(4, (b) => { b.c.steer = 1; b.c.throttle = b.speed < 25 ? 0.5 : 0; });
     console.log('corner lean', (m.lean * 57.3).toFixed(1), 'yaw', m.ang.y.toFixed(2), 'v', m.speed.toFixed(1), 'expected', (-9.81 * Math.tan(m.lean) / m.speed).toFixed(2), m.crashReason);
     expect(m.crashed).toBe(false); expect(m.lean).toBeGreaterThan(0.55); expect(m.ang.y).toBeLessThan(-0.2);
   });

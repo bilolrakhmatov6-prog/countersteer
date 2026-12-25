@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, noise2, smooth } from '../core/math';
+import type { Elec } from '../data/parts';
 import { torqueAt, type Spec } from './spec';
 import { DIG, gripOf, SURF, Surf, type GroundState } from './surfaces';
 
@@ -9,59 +10,68 @@ export const newHit = (): GroundHit => ({ h: 0, nx: 0, ny: 1, nz: 0, surf: Surf.
 /** Highest rideable surface at or just above `y`. */
 export interface GroundModel { query(x: number, y: number, z: number, out: GroundHit): GroundHit; state: GroundState; wind: Vector3; }
 
-export interface Controls { throttle: number; brake: number; front: number; clutch: number; steer: number; shift: number; up: boolean; down: boolean; stand: boolean; }
-export const noControls = (): Controls => ({ throttle: 0, brake: 0, front: 0, clutch: 0, steer: 0, shift: 0, up: false, down: false, stand: false });
-/** level 0 = simulation, 1 = standard, 2 = assisted */
-export interface Assists { level: number; auto: boolean; abs: boolean; tc: boolean; }
+/** front = right-hand lever, rear = foot pedal (or handbrake), clutch = left lever. Nothing here combines the brakes. */
+export interface Controls { throttle: number; front: number; rear: number; clutch: number; steer: number; shift: number; wheelie: number; reverse: number; up: boolean; down: boolean; stand: boolean; }
+export const noControls = (): Controls => ({ throttle: 0, front: 0, rear: 0, clutch: 0, steer: 0, shift: 0, wheelie: 0, reverse: 0, up: false, down: false, stand: false });
+/** level 0 = simulation, 1 = standard, 2 = assisted. autoClutch off means the rider must work the lever and can stall. */
+export interface Assists { level: number; auto: boolean; autoClutch: boolean; wheelieAssist: boolean; }
 
 export interface Wheel {
   front: boolean; R: number; s: number; sv: number; w: number; angle: number; steer: number; load: number; contact: boolean; pen: number;
   slip: number; slipX: number; slipY: number; hit: GroundHit; point: Vector3; hub: Vector3; mu: number; mud: number; depth: number; temp: number;
+  /** Lateral offset of the wheel from the centreline (+ = left), brake torque in use, disc temperature, ABS activity 0..1. */
+  x: number; brake: number; disc: number; abs: number;
 }
-const wheel = (front: boolean, R: number): Wheel => ({ front, R, s: 0, sv: 0, w: 0, angle: 0, steer: 0, load: 0, contact: false, pen: 0, slip: 0, slipX: 0, slipY: 0, hit: newHit(), point: new Vector3(), hub: new Vector3(), mu: 1, mud: 0, depth: 0, temp: 20 });
+export const wheel = (front: boolean, R: number): Wheel => ({ front, R, s: 0, sv: 0, w: 0, angle: 0, steer: 0, load: 0, contact: false, pen: 0, slip: 0, slipX: 0, slipY: 0, hit: newHit(), point: new Vector3(), hub: new Vector3(), mu: 1, mud: 0, depth: 0, temp: 20, x: 0, brake: 0, disc: 20, abs: 0 });
 
-const RHO = 1.2, GRAV = 9.81, SUB = 6, KT = 190000;
+const RHO = 1.2, SUB = 6; export const GRAV = 9.81;
+/** Per-wheel scratch shared by the contact, tyre and suspension phases of a step. */
+class Ctx { n = new Vector3(); f = new Vector3(); l = new Vector3(); r = new Vector3(); u = new Vector3(); N = 0; vx = 0; den = 1; kp = 1; ap = 1; sy = 0; loose = false; muN = 0; bt = 0; react = 0; Fx = 0; Fy = 0; crr = 0; iw = 1; abs = false; }
 const WORLD_UP = new Vector3(0, 1, 0);
 const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vector3(), Fg = new Vector3(), q1 = new Quaternion(), m1 = new Matrix4(), tmpHit = newHit();
 /** Magic-formula style curve normalised so that sigma = 1 is the grip peak. */
-const mf = (s: number, loose: boolean) => (loose ? Math.sin(1.25 * Math.atan(3.08 * s)) : Math.sin(1.45 * Math.atan(1.88 * s)));
+export const mf = (s: number, loose: boolean) => (loose ? Math.sin(1.25 * Math.atan(3.08 * s)) : Math.sin(1.45 * Math.atan(1.88 * s)));
 
 /**
- * Two-wheeled vehicle on a Rapier rigid body.
+ * Two-wheeled vehicle on a Rapier rigid body. Quad.ts reuses the engine, clutch, brakes and tyres for four wheels.
  *
  * The chassis is a free 6-DoF body. Each wheel is a quarter-car: an unsprung mass between a tyre spring (against the ground)
  * and a spring/damper strut (against the chassis). Tyres produce combined longitudinal / lateral / camber forces, the engine
  * drives the rear wheel through a slipping clutch and gearbox, and lean, wheelies, stoppies, slides and jumps emerge from
  * those forces. The rider is a bounded balance torque plus steering, so when tyres let go the bike genuinely falls.
  */
+export { Ctx, SUB };
 export class Motorcycle {
   body: RAPIER.RigidBody; front: Wheel; rear: Wheel;
   pos = new Vector3(); quat = new Quaternion(); vel = new Vector3(); ang = new Vector3();
   fwd = new Vector3(0, 0, 1); up = new Vector3(0, 1, 0); left = new Vector3(1, 0, 0);
-  c: Controls = noControls(); assists: Assists = { level: 1, auto: true, abs: true, tc: true };
+  c: Controls = noControls(); assists: Assists = { level: 1, auto: true, autoClutch: true, wheelieAssist: true }; el: Elec;
+  /** Where the real controls are right now: levers and pedal 0..1 travel. The models and the rider's hands read these. */
+  lever = 0; pedal = 0; clutchLever = 0; wheelies = false; balance = 0; cranking = 0; shiftDir = 1; shiftN = 0; wheels: Wheel[] = []; riderLat = 0; cvtR = 0; tcOn = 0;
   gear = 1; rpm = 1000; we = 100; shiftT = 0; shiftTo = 1; running = true; clutch = 0; boost = 0; engineTemp = 60; torque = 0;
   speed = 0; lean = 0; leanRef = 0; steerAngle = 0; pitch = 0; riderShift = 0; air = 0; airTime = 0; lastAir = 0; landG = 0; gLong = 0; gLat = 0;
   crashed = false; crashReason = ''; crashVel = new Vector3(); events: string[] = []; leanLimit = 0.8; mud = 0; wet = 0; odo = 0; pop = 0; limiter = false;
-  private pred = new Vector3(); private patch: RAPIER.Collider | null = null; private pc = new Vector3(1e9, 0, 0); private reverseT = 0; private uF = new Vector3(); private uR = new Vector3(0, 1, 0); private shiftHold = 0;
+  protected pred = new Vector3(); private patch: RAPIER.Collider | null = null; private pc = new Vector3(1e9, 0, 0); protected uF = new Vector3(); protected uR = new Vector3(0, 1, 0); private shiftHold = 0;
   colliders: RAPIER.Collider[] = [];
 
   constructor(public world: RAPIER.World, public ground: GroundModel, public spec: Spec, public groups = 0x0002ffff) {
     const s = spec;
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setAdditionalSolverIterations(2));
     this.body.setAdditionalMassProperties(s.bodyMass, { x: 0, y: 0, z: 0 }, { x: s.ixx, y: s.iyy, z: s.izz }, { x: 0, y: 0, z: 0, w: 1 }, true);
-    const mk = (d: RAPIER.ColliderDesc) => { const c = world.createCollider(d.setDensity(0).setFriction(0.45).setRestitution(0.05).setCollisionGroups(groups), this.body); this.colliders.push(c); };
-    const belly = -s.cgH + s.rR * 0.95 + 0.14;
+    this.el = { ...s.elec }; this.uF.set(0, Math.cos(s.rake), -Math.sin(s.rake)); this.front = wheel(true, s.rF); this.rear = wheel(false, s.rR); this.shell((d) => { const c = world.createCollider(d.setDensity(0).setFriction(0.45).setRestitution(0.05).setCollisionGroups(groups), this.body); this.colliders.push(c); });
+  }
+  /** Collision shapes and wheel layout. */
+  protected shell(mk: (d: RAPIER.ColliderDesc) => void) {
+    const s = this.spec; this.wheels = [this.front, this.rear]; const belly = -s.cgH + s.rR * 0.95 + 0.14;
     mk(RAPIER.ColliderDesc.capsule(s.wb * 0.3, 0.13).setRotation({ x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }).setTranslation(0, belly, 0));
     mk(RAPIER.ColliderDesc.capsule(0.3, 0.05).setRotation({ x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }).setTranslation(0, s.bike.seat + 0.2 - s.cgH, s.wb * 0.28));
     mk(RAPIER.ColliderDesc.capsule(0.2, 0.13).setTranslation(0, s.bike.seat + 0.32 - s.cgH, -0.05));
-    this.front = wheel(true, s.rF); this.rear = wheel(false, s.rR);
-    this.uF.set(0, Math.cos(s.rake), -Math.sin(s.rake));
   }
   /** Hub position in the CG frame at compression s. */
   hubLocal(w: Wheel, s: number, out: Vector3): Vector3 {
     const sp = this.spec, z = (w.front ? 0.5 : -0.5) * sp.wb - sp.cgZ;
     const sag = w.front ? sp.sagF : sp.sagR, u = w.front ? this.uF : this.uR;
-    return out.set(0, w.R - sp.cgH, z).addScaledVector(u, s - sag);
+    return out.set(w.x, w.R - sp.cgH, z).addScaledVector(u, s - sag);
   }
   reset(x: number, y: number, z: number, heading: number, speed = 0) {
     q1.setFromAxisAngle(WORLD_UP, heading);
@@ -72,9 +82,10 @@ export class Motorcycle {
     this.body.setRotation(q1, true); this.body.setLinvel({ x: f.x * speed, y: f.y * speed, z: f.z * speed }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.body.resetForces(true); this.body.resetTorques(true);
     this.front.s = this.spec.sagF; this.rear.s = this.spec.sagR; this.front.sv = this.rear.sv = 0; this.front.w = speed / this.front.R; this.rear.w = speed / this.rear.R;
-    this.gear = 1; this.shiftT = 0; this.shiftTo = 1; this.crashed = false; this.crashReason = ''; this.leanRef = 0; this.air = 0; this.we = Math.max(this.spec.idle * Math.PI / 30, 0); this.running = true; this.boost = 0;
+    this.gear = 1; this.shiftT = 0; this.shiftTo = 1; this.lever = this.pedal = this.clutchLever = this.cranking = 0; this.pF = this.pR = 0; this.cvtR = clamp(this.spec.idle * Math.PI / 20 / Math.max(0.5, this.rear.w), this.spec.ratios[0], this.spec.cvtLow); for (const w of this.wheels) { w.disc = 60; w.abs = 0; } this.crashed = false; this.crashReason = ''; this.leanRef = 0; this.air = 0; this.we = Math.max(this.spec.idle * Math.PI / 30, 0); this.running = true; this.boost = 0;
     while (speed > 0 && this.gear < this.spec.gears && this.rear.w * this.spec.ratios[this.gear - 1] * 30 / Math.PI > this.spec.redline * 0.8) this.gear++;
-    this.shiftTo = this.gear; this.we = Math.max(this.we, this.rear.w * this.spec.ratios[this.gear - 1]); this.clutch = speed > 3 ? 1 : 0; this.thr = 0; this.read(); this.pred.copy(this.vel);
+    if (!this.assists.autoClutch && speed < 1 && !this.spec.ev && !this.spec.cvt) this.gear = 0; // a manual clutch starts in neutral
+    this.shiftTo = this.gear; this.we = Math.max(this.we, this.gear && !this.spec.cvt ? this.rear.w * this.spec.ratios[this.gear - 1] : 0); this.clutch = speed > 3 ? 1 : 0; this.thr = 0; this.read(); this.pred.copy(this.vel);
   }
   read() {
     const p = this.body.translation(), r = this.body.rotation(), v = this.body.linvel(), a = this.body.angvel();
@@ -84,7 +95,16 @@ export class Motorcycle {
     const hl = v1.crossVectors(WORLD_UP, this.fwd); if (hl.lengthSq() > 1e-4) { hl.normalize(); const hu = v2.crossVectors(this.fwd, hl); this.lean = Math.atan2(-this.up.dot(hl), this.up.dot(hu)); }
   }
   heading() { return Math.atan2(this.fwd.x, this.fwd.z); }
-  requestShift(d: number) { const t = clamp((this.shiftT > 0 ? this.shiftTo : this.gear) + d, 0, this.spec.gears); if (t !== this.gear && this.shiftT <= 0) { this.shiftTo = t; this.shiftT = Math.max(0.03, this.spec.shiftTime * (d > 0 ? 1 : 0.8)); this.events.push(d > 0 ? 'up' : 'down'); } }
+  requestShift(d: number) {
+    if (this.spec.cvt || this.shiftT > 0) return; const t = clamp(this.gear + d, 0, this.spec.gears); if (t === this.gear) return;
+    // without the clutch or a quickshifter the dogs only slide in once the load is off them
+    const dry = !this.assists.autoClutch && this.clutchLever < 0.45 && !this.spec.quick && this.gear > 0 && this.thr > 0.25;
+    this.shiftTo = t; this.shiftDir = d; this.shiftN++; this.shiftT = Math.max(0.03, this.spec.shiftTime * (d > 0 ? 1 : 0.8)) * (dry ? 2.8 : 1); this.events.push(d > 0 ? 'up' : 'down'); if (dry) this.events.push('grind');
+  }
+  /** Gear ratio from crank to wheel at this instant. */
+  ratioNow() { return this.spec.cvt ? this.cvtR : this.gear > 0 ? this.spec.ratios[this.gear - 1] : 0; }
+  /** Kill switch when running, starter button when not. */
+  ignition() { if (this.running) { this.running = false; this.events.push('kill'); } else if (this.cranking <= 0) { if (!this.assists.autoClutch && this.gear > 0 && this.clutchLever < 0.5) { this.events.push('needclutch'); return; } this.cranking = 0.7; this.events.push('starter'); } }
   /** Keep a small heightfield under the bike so bodywork collides with terrain. */
   private updatePatch() {
     if (Math.hypot(this.pos.x - this.pc.x, this.pos.z - this.pc.z) < 7 && Math.abs(this.pos.y - this.pc.y) < 6) return;
@@ -97,8 +117,9 @@ export class Motorcycle {
   }
   private patchGroups() { return ((0x0100 << 16) | (this.groups >>> 16)) >>> 0; }
 
-  private suspend(w: Wheel, dt: number, torque: Vector3) {
-    const sp = this.spec, u = v1.copy(w.front ? this.uF : this.uR).applyQuaternion(this.quat);
+  /** Phase 1: find the ground, tyre deflection, grip and slip angle. */
+  protected touch(w: Wheel, x: Ctx) {
+    const sp = this.spec, u = x.u.copy(w.front ? this.uF : this.uR).applyQuaternion(this.quat);
     const hub = this.hubLocal(w, w.s, w.hub).applyQuaternion(this.quat).add(this.pos);
     // wheel plane
     const wf = v2.copy(this.fwd), wl = v3.copy(this.left);
@@ -114,58 +135,52 @@ export class Motorcycle {
       if (pen > best) { best = pen; bx = px; by = py; bz = pz; Object.assign(hit, tmpHit); }
     }
     w.depth = Math.max(0, hit.water - (hub.y - w.R));
-    const n = v2.set(hit.nx, hit.ny, hit.nz); // (wf no longer needed past here; recomputed below)
+    const n = x.n.set(hit.nx, hit.ny, hit.nz); // (wf no longer needed past here; recomputed below)
     w.contact = best > 0; w.pen = Math.max(0, best); w.point.set(bx - n.x * rt, by - n.y * rt, bz - n.z * rt);
-    Fg.set(0, 0, 0); w.load = 0;
-    const k0 = w.front ? sp.kF : sp.kR, trav = w.front ? sp.travF : sp.travR, x = w.s / trav;
-    let N = 0;
-    const r = v3.subVectors(w.point, this.pos), vc = v4.crossVectors(this.ang, r).add(this.vel);
+    w.load = 0; let N = 0;
+    const r = x.r.subVectors(w.point, this.pos), vc = v4.crossVectors(this.ang, r).add(this.vel);
     if (w.contact) {
       const vn = vc.dot(n) + w.sv * u.dot(n);
-      N = Math.max(0, KT * w.pen - 900 * vn); N = Math.min(N, sp.mass * GRAV * 14);
+      N = Math.max(0, sp.kt * w.pen - 900 * vn); N = Math.min(N, sp.mass * GRAV * 14);
     }
     w.load = N;
-    // tyre forces
-    let Fx = 0, Fy = 0, react = 0;
-    const f = w.front ? new Vector3(0, 0, 1).applyQuaternion(this.quat).applyQuaternion(q1.setFromAxisAngle(u, -w.steer)) : new Vector3().copy(this.fwd);
-    const wlN = w.front ? new Vector3().copy(this.left).applyQuaternion(q1).dot(n) : this.left.dot(n);
-    f.addScaledVector(n, -f.dot(n)).normalize(); const l = new Vector3().crossVectors(n, f);
+    const f = x.f; if (w.front) f.set(0, 0, 1).applyQuaternion(this.quat).applyQuaternion(q1.setFromAxisAngle(u, -w.steer)); else f.copy(this.fwd);
+    const wlN = w.front ? v1.copy(this.left).applyQuaternion(q1).dot(n) : this.left.dot(n);
+    f.addScaledVector(n, -f.dot(n)).normalize(); const l = x.l.crossVectors(n, f);
     const vx = vc.dot(f), vy = vc.dot(l), info = SURF[hit.surf], loose = !info.paved;
     w.mu = gripOf(sp.tire, hit.surf, this.ground.state) * (1 - 0.18 * clamp(w.mud) * (info.paved ? 1 : 0));
     if (w.depth > 0.02 && info.paved) w.mu *= 1 - clamp(w.depth * 6) * clamp((Math.abs(vx) - 12) / 25) * 0.6; // aquaplaning
     const muN = w.mu * N, kp = loose ? 0.2 : 0.11, ap = loose ? 0.22 : 0.13, v0 = 2.2, den = Math.max(Math.abs(vx), v0);
-    const camber = clamp(wlN, -0.95, 0.95), tanC = camber / Math.sqrt(1 - camber * camber);
+    const camber = clamp(wlN, -0.95, 0.95) * (sp.quad ? 0.12 : 1), tanC = camber / Math.sqrt(1 - camber * camber);
     // camber thrust: equivalent slip that yields N*tan(camber), limited by grip
     const cs = Math.sign(tanC) * Math.tan(Math.asin(Math.min(0.95, Math.abs(tanC) * 0.96 / Math.max(0.05, w.mu))) / (loose ? 1.25 : 1.45)) / (loose ? 3.08 : 1.88);
     const sy = -vy / den / ap - cs;
-    const h = dt / SUB, iw = w.front ? sp.iWheelF : sp.iWheelR;
-    let bt = w.front ? this.brakeF : this.brakeR; const thr = this.thr;
-    if (this.assists.abs && Math.abs(vx) > 1.5) bt = Math.min(bt, muN * w.R * 0.93 * Math.sqrt(Math.max(0.05, 1 - mf(Math.min(1, Math.abs(sy)), loose) ** 2)) + 4);
-    for (let i = 0; i < SUB; i++) {
-      const sx = (w.w * w.R - vx) / den, sgx = sx / kp, sig = Math.hypot(sgx, sy) || 1e-6;
-      if (this.assists.abs && bt > 0 && sx < -0.16 && Math.abs(vx) > 2.5) bt *= 0.72;
-      const F = muN * mf(sig, loose) / sig; let fx = F * sgx; const fy = F * sy;
-      // never let tyre force overshoot the slip it is resisting
-      const fxMax = Math.abs(w.w * w.R - vx) / (h * w.R * w.R / iw) + Math.abs(bt + this.lastDrive) / w.R; fx = clamp(fx, -fxMax, fxMax);
-      let dT = 0;
-      if (!w.front) {
-        dT = this.engineStep(h, thr, w, fx);
-      } else w.w += -fx * w.R / iw * h;
-      const bstep = (bt + N * info.crr * w.R * 0.25) / iw * h, before = w.w; w.w = Math.abs(w.w) <= bstep ? 0 : w.w - Math.sign(w.w) * bstep;
-      react += dT + (w.w - before) * iw / h;
-      Fx += fx; Fy += fy; w.slipX = sx; w.slipY = sy * ap; w.slip = sig;
-    }
-    Fx /= SUB; Fy /= SUB; react /= SUB;
+    x.N = N; x.vx = vx; x.den = den; x.kp = kp; x.ap = ap; x.sy = sy; x.loose = loose; x.muN = muN; x.crr = info.crr; x.iw = w.front ? sp.iWheelF : sp.iWheelR; x.Fx = x.Fy = x.react = 0;
+    // ABS watches wheel slip and bleeds pressure off, then lets it back in several times a second
+    let bt = w.brake; x.abs = (w.front ? this.el.absF : this.el.absR) && Math.abs(vx) > 1.5; if (x.abs && bt > 0) { const cap = muN * w.R * [0.8, 0.92, 1][this.el.absLevel] * Math.sqrt(Math.max(0.05, 1 - mf(Math.min(1, Math.abs(sy)), loose) ** 2)) + 4; if (bt > cap) { w.abs = 1; bt = cap * (1 - [0.16, 0.09, 0.04][this.el.absLevel] * (Math.sin(this.clock * 95 + (w.front ? 0 : 2)) > 0 ? 1 : 0)); } } x.bt = bt;
+  }
+  /** Phase 2: one tyre substep. Returns the longitudinal force before the wheel's own spin is integrated. */
+  protected grip(w: Wheel, x: Ctx, h: number, drive: number) {
+    const sx = (w.w * w.R - x.vx) / x.den, sgx = sx / x.kp, sig = Math.hypot(sgx, x.sy) || 1e-6; if (x.abs && x.bt > 0 && sx < -0.16 && Math.abs(x.vx) > 2.5) { x.bt *= 0.72; w.abs = 1; }
+    const F = x.muN * mf(sig, x.loose) / sig; let fx = F * sgx; const fy = F * x.sy;
+    // never let tyre force overshoot the slip it is resisting
+    const fxMax = Math.abs(w.w * w.R - x.vx) / (h * w.R * w.R / x.iw) + Math.abs(x.bt + drive) / w.R; fx = clamp(fx, -fxMax, fxMax); x.Fx += fx; x.Fy += fy; w.slipX = sx; w.slipY = x.sy * x.ap; w.slip = sig; return fx;
+  }
+  /** Brake and rolling drag on the wheel's spin; dT is drive torque already applied this substep. */
+  protected spin(w: Wheel, x: Ctx, h: number, dT: number) { const b = (x.bt + x.N * x.crr * w.R * 0.25) / x.iw * h, before = w.w; w.w = Math.abs(w.w) <= b ? 0 : w.w - Math.sign(w.w) * b; x.react += dT + (w.w - before) * x.iw / h; }
+  /** Phase 3: drag, digging, suspension strut, and all forces into the chassis. */
+  protected strut(w: Wheel, x: Ctx, dt: number, torque: Vector3) {
+    const sp = this.spec, { u, n, f, l, r, vx, N } = x, hit = w.hit, k0 = (w.front ? sp.kF : sp.kR) * this.side, trav = w.front ? sp.travF : sp.travR, xs = w.s / trav, hub = w.hub; let Fx = x.Fx / SUB, Fy = x.Fy / SUB, react = x.react / SUB; const info = SURF[hit.surf];
     // rolling resistance, deep mud / sand plough, water
-    const sink = hit.sink * clamp(N / (sp.mass * 4)), plough = N * (info.crr + sink * 0.5) * clamp(vx / 1.5, -1, 1) + sink * 110 * vx;
+    const sink = hit.sink * clamp(N / (sp.mass * 4 * this.side)), plough = N * (info.crr + sink * 0.5) * clamp(vx / 1.5, -1, 1) + sink * 110 * this.side * vx;
     const wd2 = clamp(w.depth, 0, 1), drag = 0.5 * 1000 * wd2 * sp.tireW * 1.1 * vx * Math.abs(vx) * 0.35 + wd2 * 240 * vx;
-    const soft = clamp(hit.sink * 14), dig = !w.front && soft > 0 ? DIG[sp.tire] * soft * N * Math.tanh((w.w * w.R - vx) / 5) : 0; Fx += dig; react += dig * w.R; w.w -= dig * w.R / iw * dt * 0.5;
+    const soft = clamp(hit.sink * 14), dig = !w.front && soft > 0 ? DIG[sp.tire] * soft * N * Math.tanh((w.w * w.R - vx) / 5) : 0; Fx += dig; react += dig * w.R; w.w -= dig * w.R / x.iw * dt * 0.5;
     Fx -= clamp(plough + drag, -sp.mass * 9, sp.mass * 9);
     if (w.depth > 0.25) { const b = (w.depth - 0.25) * 900; torque.addScaledVector(this.left, 0); this.F.y += b; }
-    if (w.contact) Fg.copy(n).multiplyScalar(N).addScaledVector(f, Fx).addScaledVector(l, Fy);
+    Fg.set(0, 0, 0); if (w.contact) Fg.copy(n).multiplyScalar(N).addScaledVector(f, Fx).addScaledVector(l, Fy);
     else Fg.copy(f).multiplyScalar(w.depth > 0 ? Fx : 0);
     // unsprung mass: implicit damper, progressive spring, bump stop
-    const ks = k0 * w.s * (1 + 0.55 * x * x) + (x > 0.88 ? k0 * 9 * (w.s - trav * 0.88) : 0), c = (w.front ? sp.cF : sp.cR) * (w.sv < 0 ? sp.reb : 1), mu = w.front ? sp.unsprF : sp.unsprR;
+    const ks = k0 * w.s * (1 + 0.55 * xs * xs) + (xs > 0.88 ? k0 * 9 * (w.s - trav * 0.88) : 0), c = (w.front ? sp.cF : sp.cR) * this.side * (w.sv < 0 ? sp.reb : 1), mu = w.front ? sp.unsprF : sp.unsprR;
     const a = (Fg.dot(u) - ks - mu * GRAV * u.y) / mu;
     let sv = (w.sv + a * dt) / (1 + dt * c / mu); let s = w.s + sv * dt;
     if (s < 0) { s = 0; sv = Math.max(sv, 0); } if (s > trav * 1.04) { s = trav * 1.04; sv = Math.min(sv, 0); }
@@ -183,11 +198,11 @@ export class Motorcycle {
     if (w.contact && (hit.surf === Surf.Mud || (hit.surf === Surf.Dirt && this.ground.state.wet > 0.35))) w.mud = Math.min(1, w.mud + dt * 0.12 * Math.min(1, spd / 6)); else if (w.contact) w.mud = Math.max(0, w.mud - dt * 0.012 * Math.min(1, spd / 10));
     if (w.depth > 0.05) w.mud = Math.max(0, w.mud - dt * 0.4);
   }
-  private F = new Vector3(); private T = new Vector3(); private brakeF = 0; private brakeR = 0; private thr = 0; private lastDrive = 0; private avgLoad = 1000;
+  protected F = new Vector3(); protected T = new Vector3(); pF = 0; pR = 0; thr = 0; protected lastDrive = 0; private avgLoad = 1000; protected clock = 0; protected side = 1; private cx = [new Ctx(), new Ctx()]; private popT = 0; private autoPedal = 0; private stallT = 0; private launch = 1;
 
   /** Engine + clutch + gearbox + rear wheel for one substep. Returns torque delivered to the wheel. */
-  private engineStep(h: number, thr: number, w: Wheel, fx: number): number {
-    const s = this.spec, iw = s.iWheelR, rpm = this.we * 30 / Math.PI, ratio = this.shiftT > 0 || this.gear === 0 ? 0 : s.ratios[this.gear - 1];
+  protected engineStep(h: number, thr: number, w: { w: number; R: number }, fx: number, iw = this.spec.iWheelR): number {
+    const s = this.spec, rpm = this.we * 30 / Math.PI, ratio = this.shiftT > 0 ? 0 : this.ratioNow();
     let te = 0;
     if (this.running) {
       const eff = this.engineTemp > 118 ? clamp(1 - (this.engineTemp - 118) / 60, 0.45, 1) : 1;
@@ -198,7 +213,7 @@ export class Motorcycle {
       if (s.ev && rpm < 60 && thr < 0.02) te = 0;
     } else te = -s.engBrake * clamp(rpm / 200);
     this.torque = te;
-    if (this.shiftT > 0 && this.shiftTo > 0 && this.running) this.we += (Math.max(s.idle * Math.PI / 30, w.w * s.ratios[this.shiftTo - 1]) - this.we) * Math.min(1, h * 26); // rev match
+    if (this.cranking > 0) te = Math.max(te, (260 * Math.PI / 30 - this.we) * s.iEng * 40); if (this.shiftT > 0 && this.shiftTo > 0 && this.running) this.we += (Math.max(s.idle * Math.PI / 30, w.w * s.ratios[this.shiftTo - 1]) - this.we) * Math.min(1, h * 26); // rev match
     let we = this.we + te / s.iEng * h, ww = w.w - fx * w.R / iw * h, T = 0;
     if (ratio > 0) {
       T = (we - ww * ratio) / (h * (1 / s.iEng + ratio * ratio / iw)); const cap = s.clutchCap * this.clutch; T = clamp(T, -cap * 0.35, cap);
@@ -208,41 +223,98 @@ export class Motorcycle {
     return T * ratio * 0.95;
   }
 
+  /** Friction left in the pads: cold race compounds bite late, everything fades once the disc is past its limit. */
+  private padMu(disc: number) { const s = this.spec; return lerp(s.cold, 1, smooth(50, 190, disc)) * (1 - 0.55 * smooth(s.fade, s.fade * 1.55, disc)); }
+  /** Lever and pedal travel -> line pressure -> pad friction -> torque at each wheel. */
+  private hydraulics(dt: number, on: boolean) {
+    const s = this.spec, c = this.c, A = this.assists, E = this.el, near = (v: number, t: number) => v + clamp(t - v, -14 * dt, 14 * dt); this.lever = near(this.lever, on ? c.front : 0); this.pedal = near(this.pedal, on ? Math.max(c.rear, this.autoPedal) : 0);
+    const curve = (t: number) => Math.pow(clamp((t - s.free) / (1 - s.free)), [1.7, 1.2, 0.8][E.resp]); let f = curve(this.lever), r = curve(this.pedal);
+    if (E.cbs) { const k = 1 - s.bias, f0 = f; f = Math.max(f, r * s.bias * 0.62); r = Math.max(r, f0 * (0.25 + k)); }
+    const bar = s.line * [0.6, 1, 1.5][E.resp]; this.pF = damp(this.pF, f, f > this.pF ? bar : 34, dt); this.pR = damp(this.pR, r, r > this.pR ? bar : 34, dt);
+    // rear-lift control: part of ABS, and a light help at the assisted levels
+    let ease = 1; if ((A.level > 0 || E.absF) && !this.rear.contact && this.front.contact && this.pitch < -0.08) ease = clamp(1 - (-this.pitch - (A.level === 2 ? 0.04 : A.level ? 0.06 : 0.1 + E.absLevel * 0.06) - Math.max(0, c.shift) * 0.35 - this.pitchRate() * 0.3) * 6, 0, 1);
+    const hold = on && Math.abs(this.speed) < 0.6 && c.throttle < 0.05 && c.front < 0.05 && c.rear < 0.05 && !c.reverse ? 0.3 * s.brakeR : 0; // boots on the ground
+    const amb = this.ground.state.temp;
+    for (const w of this.wheels) { const n = this.wheels.length / 2, max = (w.front ? s.brakeF : s.brakeR) / n; w.brake = on ? (w.front ? this.pF * ease : this.pR) * max * this.padMu(w.disc) + (w.front ? 0 : hold / n) : 0; w.disc = clamp(w.disc + dt * (Math.abs(Math.min(w.brake, w.load * w.mu * w.R + 60) * w.w) * n / (w.front ? s.bheatF : s.bheatR) - (w.disc - amb) * (0.012 + 0.0016 * Math.abs(this.speed)) * (w.depth > 0.08 ? 12 : 1)), amb, 900); w.abs = Math.max(0, w.abs - dt * 6); }
+  }
+  /** Drive force that would just lift the front wheel, and hold it at the current pitch. */
+  private liftForce(pitch: number) { const s = this.spec, m = s.mass, b = s.wb / 2 + s.cgZ - s.riderKg / m * 0.3 * -Math.min(0, this.riderShift), h = s.cgH, c = Math.cos(pitch), k = Math.sin(pitch); return m * GRAV * (b * c - h * k) / (h * c + b * k); }
+  /**
+   * Wheelie control. It never touches the chassis: it only does what a skilled rider's hands, feet and hips can do, which is
+   * throttle, clutch, rear brake and body position. Returns the throttle to use.
+   */
+  private wheelieRider(dt: number, thr: number): number {
+    const s = this.spec, c = this.c, gF = this.front.contact, gR = this.rear.contact, p = this.pitch, pr = this.pitchRate(); this.autoPedal = 0; this.balance = Math.atan2(s.wb / 2 + s.cgZ, s.cgH); this.popT = Math.max(0, this.popT - dt);
+    if (!this.assists.wheelieAssist) return thr; const goal = this.balance * lerp(0.35, 0.72, clamp(c.throttle)), rel = p + pr * 0.3;
+    if (rel > goal + 0.12 && gR) this.autoPedal = clamp((rel - goal - 0.12) * 3.2, 0, 0.9);
+    if (c.throttle < 0.05) return thr;
+    const F1 = torqueAt(s, this.rpm, this.boost) * this.ratioNow() * 0.95 / this.rear.R; // force at full throttle in this gear
+    if (gF && p < 0.1) { // still down: full drive, and if the engine alone cannot do it, slip the clutch and let the flywheel help
+      if (!s.ev && !s.cvt && this.popT <= 0 && this.speed > 0.8 && F1 < this.liftForce(0) * 1.35 && this.rpm < s.redline * 0.9) this.popT = 0.62; return thr;
+    }
+    const need = this.liftForce(clamp(p, 0, 1.2)) / Math.max(50, F1); return clamp(need + (goal - p) * 3.4 - pr * 1.15, 0, 1) * (0.25 + 0.75 * clamp(c.throttle * 1.4));
+  }
+
   pre(dt: number) {
-    const s = this.spec, c = this.c, A = this.assists, m = s.mass;
+    const s = this.spec, c = this.c, A = this.assists, m = s.mass; this.clock += dt;
     this.read(); this.updatePatch();
     this.F.set(0, 0, 0); this.T.set(0, 0, 0);
-    const on = !this.crashed, gF = this.front.contact, gR = this.rear.contact, grounded = gF || gR, v = this.speed, av = Math.abs(v);
+    const on = !this.crashed, gF = this.front.contact, gR = this.rear.contact, grounded = gF || gR, v = this.speed, av = Math.abs(v), W = on && c.wheelie > 0.5; this.wheelies = W;
     // ---- gearbox
     if (this.shiftT > 0) { this.shiftT -= dt; if (this.shiftT <= 0) this.gear = this.shiftTo; }
     this.shiftHold = Math.max(0, this.shiftHold - dt);
     if (on) { if (c.up) { this.requestShift(1); this.shiftHold = 1.2; } if (c.down) { this.requestShift(-1); this.shiftHold = 1.2; } } c.up = c.down = false;
-    this.rpm = this.we * 30 / Math.PI;
-    if (A.auto && on && this.shiftT <= 0 && this.shiftHold <= 0 && this.gear > 0 && s.gears > 1 && gR && c.clutch < 0.3) {
+    this.rpm = this.we * 30 / Math.PI; const R0 = this.ratioNow();
+    if (s.cvt) { const want = lerp(s.idle * 1.5, s.hpRpm * 0.98, this.thr) * Math.PI / 30, top = s.ratios[0]; this.cvtR = damp(this.cvtR, clamp(want / Math.max(0.5, this.rear.w), top, s.cvtLow), 5, dt); }
+    if (A.auto && on && this.shiftT <= 0 && this.shiftHold <= 0 && this.gear > 0 && s.gears > 1 && gR && c.clutch < 0.3 && this.running) {
       const wr = this.rear.w * 30 / Math.PI, r = this.rpm / s.redline, upAt = lerp(0.6, Math.min(0.955, s.hpRpm * 1.04 / s.redline), c.throttle);
       const real = Math.max(0, v) / this.rear.R * 30 / Math.PI * s.ratios[this.gear - 1] / s.redline;
-      if (r > upAt && real > upAt * 0.92 && this.gear < s.gears) this.requestShift(1);
-      else if (this.gear > 1) { const lower = Math.max(wr, Math.max(0, v) / this.rear.R * 30 / Math.PI) * s.ratios[this.gear - 2] / s.redline; if (lower < Math.min(upAt * 0.82, lerp(0.42, 0.72, c.throttle))) this.requestShift(-1); }
+      if (r > upAt && real > upAt * 0.92 && this.gear < s.gears && !(W && !gF && r < 0.97)) this.requestShift(1);
+      else if (this.gear > 1) { const lower = Math.max(wr, Math.max(0, v) / this.rear.R * 30 / Math.PI) * s.ratios[this.gear - 2] / s.redline; if (lower < (W && gF && c.throttle > 0.5 ? 0.8 : Math.min(upAt * 0.82, lerp(0.42, 0.72, c.throttle)))) this.requestShift(-1); }
     }
     // ---- throttle with traction / wheelie control
-    let thr = on ? c.throttle : 0;
-    if (A.tc && gR && this.gear > 0) { // predictive traction control: keep drive force inside what the leaned tyre has left
-      const rw = this.rear, paved = SURF[rw.hit.surf].paved, room = Math.sqrt(Math.max(0.12, 1 - mf(Math.min(1, Math.abs(rw.slipY) / (paved ? 0.13 : 0.22)), !paved) ** 2)), slack = (paved ? 1.05 : 1.3 + clamp(rw.hit.sink * 14) * 1.2) * [1.2, 1, 0.85][A.level];
-      this.avgLoad = damp(this.avgLoad, rw.load, 9, dt); const cap = rw.mu * Math.max(this.avgLoad, m * 2) * rw.R * room * slack / (Math.max(1, torqueAt(s, this.rpm, this.boost)) * s.ratios[this.gear - 1]);
-      thr = Math.min(thr, cap); if (rw.slipX > (paved ? 0.2 : 0.5 + rw.hit.sink * 14) && av > 1.5) thr *= clamp(1 - (rw.slipX - (paved ? 0.2 : 0.5)) * 1.5, 0.3, 1);
-    }
-    if (A.level > 0 && !gF && gR && this.pitch > 0.12) { const lim = (A.level === 2 ? 0.14 : 0.2) + Math.max(0, -c.shift) * 0.6; const rel = this.pitch + this.pitchRate() * 0.28; thr *= clamp(1 - (rel - lim) * 5, 0, 1); }
+    let thr = on ? c.throttle : 0; if (W) thr = this.wheelieRider(dt, thr); else { this.autoPedal = 0; this.popT = 0; }
+    if (this.el.tc && gR && R0 > 0) { // predictive traction control: keep drive force inside what the leaned tyre has left
+      const rw = this.rear, paved = SURF[rw.hit.surf].paved, room = Math.sqrt(Math.max(0.12, 1 - mf(Math.min(1, Math.abs(rw.slipY) / (paved ? 0.13 : 0.22)), !paved) ** 2)), slack = (paved ? 1.05 : 1.3 + clamp(rw.hit.sink * 14) * 1.2) * [1.2, 1, 0.85][A.level] * (W ? 1.3 : 1), t0 = thr;
+      this.avgLoad = damp(this.avgLoad, rw.load, 9, dt); const cap = rw.mu * Math.max(this.avgLoad, m * 2) * rw.R * room * slack / (Math.max(1, torqueAt(s, this.rpm, this.boost)) * R0);
+      thr = Math.min(thr, cap); if (rw.slipX > (paved ? 0.2 : 0.5 + rw.hit.sink * 14) && av > 1.5) thr *= clamp(1 - (rw.slipX - (paved ? 0.2 : 0.5)) * 1.5, 0.3, 1); this.tcOn = thr < t0 * 0.85 && av > 1 ? 1 : Math.max(0, this.tcOn - dt * 5);
+    } else this.tcOn = 0;
+    if (A.level > 0 && !W && !gF && gR && this.pitch > 0.12) { const lim = (A.level === 2 ? 0.14 : 0.2) + Math.max(0, -c.shift) * 0.6; const rel = this.pitch + this.pitchRate() * 0.28; thr *= clamp(1 - (rel - lim) * 5, 0, 1); }
     this.thr = damp(this.thr, thr, s.ev ? 14 : 22, dt); if (thr < this.thr - 0.35 && this.rpm > s.redline * 0.55 && !s.ev) this.pop = 1; this.pop = Math.max(0, this.pop - dt * 2.5);
     this.boost = damp(this.boost, this.thr * smooth(0.25, 0.6, this.rpm / s.redline), this.thr > this.boost ? 1.6 : 5, dt);
-    // ---- automatic clutch: slips at launch, opens when stopped, multiplied by the lever
-    const wIn = Math.max(0, this.rear.w) * s.ratios[Math.max(0, this.gear - 1)] * 30 / Math.PI;
-    let e = 1; if (!s.ev && wIn < Math.max(s.idle * 1.35, s.redline * 0.26)) e = clamp((this.rpm - s.idle * 1.05) / (s.redline * 0.42)) * (0.25 + 0.75 * this.thr) + clamp((wIn - s.idle * 0.8) / (s.idle * 0.6)) * 0.35;
-    e *= 1 - clamp(c.clutch * 1.15); this.clutch = on ? damp(this.clutch, e, e > this.clutch ? 45 : 90, dt) : 0;
-    // ---- brakes
-    let bf = Math.max(c.front, c.brake * s.bias), br = c.brake * (1 - 0.35 * s.bias) * 0.8;
-    if (A.level > 0 && !gR && gF && this.pitch < -0.08) bf *= clamp(1 - (-this.pitch - (A.level === 2 ? 0.04 : 0.06) - Math.max(0, c.shift) * 0.35 - this.pitchRate() * 0.3) * 6, 0, 1);
-    if (on && av < 0.6 && c.throttle < 0.05 && c.brake < 0.05) br = Math.max(br, 0.4);
-    this.brakeF = on ? bf * s.brakeF : 0; this.brakeR = on ? br * s.brakeR : 0;
+    // ---- clutch: the lever opens the plates progressively through a friction zone in the middle of its travel
+    const wIn = Math.max(0, this.rear.w) * R0 * 30 / Math.PI, hasLever = !s.ev && !s.cvt, slip = this.popT > 0.47;
+    let e = 1; const helper = s.cvt || A.autoClutch; if (!s.ev && helper && wIn < Math.max(s.idle * 1.35, s.redline * 0.26)) e = clamp((this.rpm - s.idle * 1.05) / (s.redline * 0.42)) * (0.25 + 0.75 * this.thr) + clamp((wIn - s.idle * 0.8) / (s.idle * 0.6)) * 0.35;
+    this.launch = damp(this.launch, hasLever && helper ? 1 - clamp(e) : 0, 9, dt); const dip = hasLever && this.shiftT > 0 && !s.quick && helper ? 0.8 : 0, tgt = !hasLever || !on ? 0 : Math.max(c.clutch, slip ? 1 : 0, dip, this.launch * 0.85); // the rider's own fingers do the automatic clutch work too
+    this.clutchLever += clamp(tgt - this.clutchLever, -12 * dt, 16 * dt); const pull = hasLever ? Math.max(c.clutch, slip ? this.clutchLever : 0) : 0; e *= 1 - smooth(0.25, 0.72, pull); this.clutch = on ? damp(this.clutch, e, e > this.clutch ? 45 : 90, dt) : 0;
+    // ---- starter and stalling
+    if (this.cranking > 0) { this.cranking -= dt; if (this.cranking <= 0 && on) { this.running = true; this.we = Math.max(this.we, s.idle * Math.PI / 30); this.events.push('fire'); } }
+    if (this.running && on && !helper && hasLever && this.gear > 0 && this.shiftT <= 0 && this.clutch > 0.35 && this.rpm < s.idle * 0.42) { this.stallT += dt; if (this.stallT > 0.09) { this.running = false; this.stallT = 0; this.events.push('stall'); } } else this.stallT = 0;
+    this.hydraulics(dt, on);
+    this.ride(dt, on, gF, gR, grounded, v, av);
+    const wb = !W ? 0 : c.throttle > 0.05 || !gF ? -1 + (A.wheelieAssist ? clamp((this.pitch + this.pitchRate() * 0.25 - this.balance * 0.72) * 3, 0, 1.5) : 0) : -0.4; // hips go back to lift, forward to catch it
+    this.riderShift = damp(this.riderShift, clamp((W ? wb : 0) + c.shift + clamp(-this.gLong * 0.35, -0.4, 0.4), -1, 1), 7, dt);
+    // ---- aero
+    const wnd = v2.copy(this.vel).sub(this.ground.wind), sp = wnd.length(); this.F.addScaledVector(wnd, -0.5 * RHO * s.cda * (this.c.throttle > 0.95 && av > 35 ? 0.9 : 1) * sp);
+    // ---- paddling backwards with the feet
+    if (on && c.reverse > 0.5 && av < 3.2 && v < 0.5 && grounded) { const top = s.quad ? 3 : 1.5; this.F.addScaledVector(this.fwd, -m * 2.2 * clamp((v + top) / 0.6)); for (const w of this.wheels) w.w = v / w.R; } 
+    const F = this.F, T = this.T;
+    if (!Number.isFinite(F.x + F.y + F.z + T.x + T.y + T.z)) { F.set(0, 0, 0); T.set(0, 0, 0); this.front.w = this.rear.w = 0; }
+    this.body.applyImpulse({ x: F.x * dt, y: F.y * dt, z: F.z * dt }, true); this.body.applyTorqueImpulse({ x: T.x * dt, y: T.y * dt, z: T.z * dt }, true);
+    this.pred.copy(this.vel).addScaledVector(F, dt / s.bodyMass); this.pred.y -= GRAV * dt;
+    this.gLong = damp(this.gLong, F.dot(this.fwd) / m / GRAV, 12, dt); this.gLat = damp(this.gLat, F.dot(this.left) / m / GRAV, 12, dt);
+    // ---- heat
+    const load = this.thr * this.rpm / s.redline, heat = s.ev ? 0.3 : 1;
+    this.engineTemp += dt * (load * 4.6 * s.heat * heat + 0.35 * (this.running ? 1 : 0) - (this.engineTemp - this.ground.state.temp) * (0.0085 + 0.0011 * av) * (this.front.depth > 0.1 ? 1.5 : 1));
+    // ---- air time
+    if (!this.front.contact && !this.rear.contact) this.air += dt; else { if (this.air > 0.25) { this.lastAir = this.air; this.landG = clamp(-(this.pred.y - 0) / 9); this.events.push('land'); } this.air = 0; }
+    this.odo += av * dt;
+    const splashing = Math.max(this.front.depth, this.rear.depth); this.wet = clamp(this.wet + dt * (splashing > 0.05 ? 0.6 : this.ground.state.wet > 0.5 ? 0.05 : -0.02));
+    this.mud = clamp(damp(this.mud, Math.max(this.front.mud, this.rear.mud) * 0.95, 0.12, dt) - (splashing > 0.3 ? dt * 0.15 : 0));
+  }
+  /** Rider balance, steering and wheels. Four-wheelers replace this. */
+  protected ride(dt: number, on: boolean, gF: boolean, gR: boolean, grounded: boolean, v: number, av: number) {
+    const s = this.spec, c = this.c, A = this.assists, m = s.mass;
     // ---- balance and steering
     const n = this.rear.contact ? this.rear.hit : this.front.hit, right = v1.copy(this.left).negate(); right.y = 0; right.normalize();
     const bank = grounded ? Math.atan2(n.nx * right.x + n.nz * right.z, n.ny) : 0; // + when the surface itself leans us right
@@ -261,18 +333,17 @@ export class Motorcycle {
     const slide = av > 4 ? Math.atan2(this.vel.dot(this.left), Math.max(3, v)) : 0; steer -= clamp(slide, -0.65, 0.65) * smooth(3, 7, av); // trail: the front wheel casters toward the direction of travel
     steer = clamp(steer, -s.steerMax, s.steerMax);
     this.steerAngle += clamp(damp(this.steerAngle, steer, 16, dt) - this.steerAngle, -7 * dt, 7 * dt); this.front.steer = this.steerAngle;
-    // ---- wheels
-    this.suspend(this.front, dt, this.T); this.suspend(this.rear, dt, this.T);
+    this.roll(dt);
     if (on) {
       const ground = this.front.contact || this.rear.contact, h = s.cgH;
       if (ground) {
         const I = s.izz + m * h * h; let tau = I * (46 * err - 11 * rollRate);
-        let cap = m * GRAV * h * [0.42, 0.6, 0.85][A.level] * s.stability; if (av < 3) cap = m * GRAV * h * 0.9;
+        let cap = m * GRAV * h * [0.42, 0.6, 0.85][A.level] * s.stability; if (av < 3) cap = m * GRAV * h * 0.9; else if (gF && this.front.brake > 0 && this.front.w * this.front.R < v * 0.3) cap *= [0.06, 0.16, 0.4][A.level]; // a locked front wheel cannot steer, and steering is what holds a motorcycle up
         this.T.addScaledVector(this.fwd, clamp(tau, -cap, cap));
-        this.T.y -= (this.ang.y) * s.iyy * (gF && !gR ? 9 : 1.6 + 5 * c.brake * [0.3, 1, 1.4][A.level]); // tyre scrub torque
+        this.T.y -= (this.ang.y) * s.iyy * (gF && !gR ? 9 : 1.6 + 5 * Math.max(this.pF, this.pR) * [0.3, 1, 1.4][A.level]); // tyre scrub torque
         if (gF && !gR && v > 1.5) { const va = Math.atan2(this.vel.x, this.vel.z), dh = Math.atan2(Math.sin(va - this.heading()), Math.cos(va - this.heading())); this.T.y += clamp(s.iyy * 170 * dh, -900, 900) * [0.6, 1, 1.3][A.level]; } // rider keeps a stoppie straight with the bars
         const pr = this.pitchRate();
-        this.T.addScaledVector(this.left, s.riderKg * GRAV * 0.24 * this.riderShift + (gF && gR ? 0 : pr * s.ixx * (A.level ? 2.2 : 0.8)));
+        this.T.addScaledVector(this.left, s.riderKg * GRAV * 0.3 * this.riderShift + (gF && gR ? 0 : pr * s.ixx * (A.level ? 2.2 : 0.8)));
       } else {
         // airborne: the rider can only exchange angular momentum with the bike
         const k = [0.45, 0.8, 1.15][A.level], pr = this.pitchRate(), rf = v2.set(this.fwd.x, 0, this.fwd.z).normalize();
@@ -286,24 +357,12 @@ export class Motorcycle {
         this.T.y += clamp(s.iyy * (6 * (dh * 0.9 - st * 0.3) - 5 * yr), -180 * k, 180 * k);
       }
     }
-    this.riderShift = damp(this.riderShift, clamp(c.shift + clamp(-this.gLong * 0.35, -0.4, 0.4), -1, 1), 7, dt);
-    // ---- aero
-    const wnd = v2.copy(this.vel).sub(this.ground.wind), sp = wnd.length(); this.F.addScaledVector(wnd, -0.5 * RHO * s.cda * (this.c.throttle > 0.95 && av > 35 ? 0.9 : 1) * sp);
-    // ---- paddling backwards with the feet
-    if (on && c.brake > 0.5 && av < 1.6 && v < 0.3 && ground2(this)) { this.reverseT += dt; if (this.reverseT > 0.35) { this.brakeF = this.brakeR = 0; this.F.addScaledVector(this.fwd, -m * 2.2 * clamp((v + 1.5) / 0.6)); this.front.w = v / this.front.R; this.rear.w = v / this.rear.R; } } else this.reverseT = 0;
-    const F = this.F, T = this.T;
-    if (!Number.isFinite(F.x + F.y + F.z + T.x + T.y + T.z)) { F.set(0, 0, 0); T.set(0, 0, 0); this.front.w = this.rear.w = 0; }
-    this.body.applyImpulse({ x: F.x * dt, y: F.y * dt, z: F.z * dt }, true); this.body.applyTorqueImpulse({ x: T.x * dt, y: T.y * dt, z: T.z * dt }, true);
-    this.pred.copy(this.vel).addScaledVector(F, dt / s.bodyMass); this.pred.y -= GRAV * dt;
-    this.gLong = damp(this.gLong, F.dot(this.fwd) / m / GRAV, 12, dt); this.gLat = damp(this.gLat, F.dot(this.left) / m / GRAV, 12, dt);
-    // ---- heat
-    const load = this.thr * this.rpm / s.redline, heat = s.ev ? 0.3 : 1;
-    this.engineTemp += dt * (load * 4.6 * s.heat * heat + 0.35 * (this.running ? 1 : 0) - (this.engineTemp - this.ground.state.temp) * (0.0085 + 0.0011 * av) * (this.front.depth > 0.1 ? 1.5 : 1));
-    // ---- air time
-    if (!this.front.contact && !this.rear.contact) this.air += dt; else { if (this.air > 0.25) { this.lastAir = this.air; this.landG = clamp(-(this.pred.y - 0) / 9); this.events.push('land'); } this.air = 0; }
-    this.odo += av * dt;
-    const splashing = Math.max(this.front.depth, this.rear.depth); this.wet = clamp(this.wet + dt * (splashing > 0.05 ? 0.6 : this.ground.state.wet > 0.5 ? 0.05 : -0.02));
-    this.mud = clamp(damp(this.mud, Math.max(this.front.mud, this.rear.mud) * 0.95, 0.12, dt) - (splashing > 0.3 ? dt * 0.15 : 0));
+  }
+  /** Tyres, brakes and driveline for this step. */
+  protected roll(dt: number) {
+    const [f, r] = [this.front, this.rear], [a, b] = this.cx, h = dt / SUB; this.touch(f, a); this.touch(r, b);
+    for (let i = 0; i < SUB; i++) { const ff = this.grip(f, a, h, 0); f.w += -ff * f.R / a.iw * h; this.spin(f, a, h, 0); const fr = this.grip(r, b, h, this.lastDrive); this.spin(r, b, h, this.engineStep(h, this.thr, r, fr)); }
+    this.strut(f, a, dt, this.T); this.strut(r, b, dt, this.T);
   }
   pitchRate() { return -this.ang.dot(this.left); }
 
@@ -322,6 +381,8 @@ export class Motorcycle {
     if (why) this.crash(why);
   }
   crash(why: string) { if (this.crashed) return; this.crashed = true; this.crashReason = why; this.crashVel.copy(this.pred); this.events.push('crash'); this.running = !['Engine drowned'].includes(why); }
+  /** Steering input that follows a path of curvature k (+ = right) at speed v. Used by the AI riders. */
+  steerFor(k: number, v: number) { return Math.atan(Math.max(v * v, 6) * k / GRAV) / this.leanLimit; }
   dispose() { if (this.patch) this.world.removeCollider(this.patch, false); this.world.removeRigidBody(this.body); }
 }
-const ground2 = (m: Motorcycle) => m.rear.contact || m.front.contact;
+
