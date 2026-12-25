@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, noise2, smooth } from '../core/math';
 import { torqueAt, type Spec } from './spec';
-import { gripOf, SURF, Surf, type GroundState } from './surfaces';
+import { DIG, gripOf, SURF, Surf, type GroundState } from './surfaces';
 
 export interface GroundHit { h: number; nx: number; ny: number; nz: number; surf: Surf; sink: number; water: number; }
 export const newHit = (): GroundHit => ({ h: 0, nx: 0, ny: 1, nz: 0, surf: Surf.Asphalt, sink: 0, water: -1e9 });
@@ -41,7 +41,7 @@ export class Motorcycle {
   c: Controls = noControls(); assists: Assists = { level: 1, auto: true, abs: true, tc: true };
   gear = 1; rpm = 1000; we = 100; shiftT = 0; shiftTo = 1; running = true; clutch = 0; boost = 0; engineTemp = 60; torque = 0;
   speed = 0; lean = 0; leanRef = 0; steerAngle = 0; pitch = 0; riderShift = 0; air = 0; airTime = 0; lastAir = 0; landG = 0; gLong = 0; gLat = 0;
-  crashed = false; crashReason = ''; crashVel = new Vector3(); events: string[] = []; mud = 0; wet = 0; odo = 0; pop = 0; limiter = false;
+  crashed = false; crashReason = ''; crashVel = new Vector3(); events: string[] = []; leanLimit = 0.8; mud = 0; wet = 0; odo = 0; pop = 0; limiter = false;
   private pred = new Vector3(); private patch: RAPIER.Collider | null = null; private pc = new Vector3(1e9, 0, 0); private reverseT = 0; private uF = new Vector3(); private uR = new Vector3(0, 1, 0); private shiftHold = 0;
   colliders: RAPIER.Collider[] = [];
 
@@ -134,11 +134,13 @@ export class Motorcycle {
     w.mu = gripOf(sp.tire, hit.surf, this.ground.state) * (1 - 0.18 * clamp(w.mud) * (info.paved ? 1 : 0));
     if (w.depth > 0.02 && info.paved) w.mu *= 1 - clamp(w.depth * 6) * clamp((Math.abs(vx) - 12) / 25) * 0.6; // aquaplaning
     const muN = w.mu * N, kp = loose ? 0.2 : 0.11, ap = loose ? 0.22 : 0.13, v0 = 2.2, den = Math.max(Math.abs(vx), v0);
-    const camber = clamp(wlN, -0.95, 0.95), tanC = camber / Math.sqrt(1 - camber * camber), slope = loose ? 3.7 : 2.7;
-    const sy = -vy / den / ap - clamp(tanC * 0.85 / Math.max(0.15, w.mu) / slope, -1.2, 1.2);
+    const camber = clamp(wlN, -0.95, 0.95), tanC = camber / Math.sqrt(1 - camber * camber);
+    // camber thrust: equivalent slip that yields N*tan(camber), limited by grip
+    const cs = Math.sign(tanC) * Math.tan(Math.asin(Math.min(0.95, Math.abs(tanC) * 0.96 / Math.max(0.05, w.mu))) / (loose ? 1.25 : 1.45)) / (loose ? 3.08 : 1.88);
+    const sy = -vy / den / ap - cs;
     const h = dt / SUB, iw = w.front ? sp.iWheelF : sp.iWheelR;
     let bt = w.front ? this.brakeF : this.brakeR; const thr = this.thr;
-    if (this.assists.abs && Math.abs(vx) > 1.5) bt = Math.min(bt, muN * w.R * 0.93 * Math.sqrt(Math.max(0.1, 1 - Math.min(1, sy * sy))) + 4);
+    if (this.assists.abs && Math.abs(vx) > 1.5) bt = Math.min(bt, muN * w.R * 0.93 * Math.sqrt(Math.max(0.05, 1 - mf(Math.min(1, Math.abs(sy)), loose) ** 2)) + 4);
     for (let i = 0; i < SUB; i++) {
       const sx = (w.w * w.R - vx) / den, sgx = sx / kp, sig = Math.hypot(sgx, sy) || 1e-6;
       if (this.assists.abs && bt > 0 && sx < -0.16 && Math.abs(vx) > 2.5) bt *= 0.72;
@@ -157,6 +159,7 @@ export class Motorcycle {
     // rolling resistance, deep mud / sand plough, water
     const sink = hit.sink * clamp(N / (sp.mass * 4)), plough = N * (info.crr + sink * 0.5) * clamp(vx / 1.5, -1, 1) + sink * 110 * vx;
     const wd2 = clamp(w.depth, 0, 1), drag = 0.5 * 1000 * wd2 * sp.tireW * 1.1 * vx * Math.abs(vx) * 0.35 + wd2 * 240 * vx;
+    const soft = clamp(hit.sink * 14), dig = !w.front && soft > 0 ? DIG[sp.tire] * soft * N * Math.tanh((w.w * w.R - vx) / 5) : 0; Fx += dig; react += dig * w.R; w.w -= dig * w.R / iw * dt * 0.5;
     Fx -= clamp(plough + drag, -sp.mass * 9, sp.mass * 9);
     if (w.depth > 0.25) { const b = (w.depth - 0.25) * 900; torque.addScaledVector(this.left, 0); this.F.y += b; }
     if (w.contact) Fg.copy(n).multiplyScalar(N).addScaledVector(f, Fx).addScaledVector(l, Fy);
@@ -224,9 +227,9 @@ export class Motorcycle {
     // ---- throttle with traction / wheelie control
     let thr = on ? c.throttle : 0;
     if (A.tc && gR && this.gear > 0) { // predictive traction control: keep drive force inside what the leaned tyre has left
-      const rw = this.rear, paved = SURF[rw.hit.surf].paved, room = Math.sqrt(Math.max(0.08, 1 - Math.min(1, rw.slipY / (paved ? 0.13 : 0.22)) ** 2)), slack = (paved ? 1.05 : 1.3) * [1.2, 1, 0.85][A.level];
+      const rw = this.rear, paved = SURF[rw.hit.surf].paved, room = Math.sqrt(Math.max(0.12, 1 - mf(Math.min(1, Math.abs(rw.slipY) / (paved ? 0.13 : 0.22)), !paved) ** 2)), slack = (paved ? 1.05 : 1.3 + clamp(rw.hit.sink * 14) * 1.2) * [1.2, 1, 0.85][A.level];
       this.avgLoad = damp(this.avgLoad, rw.load, 9, dt); const cap = rw.mu * Math.max(this.avgLoad, m * 2) * rw.R * room * slack / (Math.max(1, torqueAt(s, this.rpm, this.boost)) * s.ratios[this.gear - 1]);
-      thr = Math.min(thr, cap); if (rw.slipX > (paved ? 0.2 : 0.5) && av > 1.5) thr *= clamp(1 - (rw.slipX - (paved ? 0.2 : 0.5)) * 1.5, 0.3, 1);
+      thr = Math.min(thr, cap); if (rw.slipX > (paved ? 0.2 : 0.5 + rw.hit.sink * 14) && av > 1.5) thr *= clamp(1 - (rw.slipX - (paved ? 0.2 : 0.5)) * 1.5, 0.3, 1);
     }
     if (A.level > 0 && !gF && gR && this.pitch > 0.12) { const lim = (A.level === 2 ? 0.14 : 0.2) + Math.max(0, -c.shift) * 0.6; const rel = this.pitch + this.pitchRate() * 0.28; thr *= clamp(1 - (rel - lim) * 5, 0, 1); }
     this.thr = damp(this.thr, thr, s.ev ? 14 : 22, dt); if (thr < this.thr - 0.35 && this.rpm > s.redline * 0.55 && !s.ev) this.pop = 1; this.pop = Math.max(0, this.pop - dt * 2.5);
@@ -244,17 +247,18 @@ export class Motorcycle {
     const n = this.rear.contact ? this.rear.hit : this.front.hit, right = v1.copy(this.left).negate(); right.y = 0; right.normalize();
     const bank = grounded ? Math.atan2(n.nx * right.x + n.nz * right.z, n.ny) : 0; // + when the surface itself leans us right
     const mu = Math.min(this.front.contact ? this.front.mu : 9, this.rear.contact ? this.rear.mu : 9), muU = mu > 8 ? 1 : mu;
-    const gripLean = Math.atan(muU * (A.level === 2 ? 0.8 : A.level === 1 ? 0.92 : 1.15));
+    const muLat = A.level ? muU * Math.sqrt(Math.max(0.2, 1 - Math.min(1, Math.abs(this.gLong) / Math.max(0.2, muU)) ** 2 * 0.85)) : muU; // braking and driving eat into cornering grip
+    const gripLean = Math.atan(muLat * [1.15, 0.86, 0.76][A.level]);
     const st = clamp(c.steer, -1, 1), lim = clamp(Math.min(s.maxLean, gripLean) + clamp(bank * Math.sign(st), 0, 0.6), 0.05, 1.08);
     const lowV = Math.atan(v * v * Math.tan(s.steerMax) / (s.wb * GRAV));
-    const target = st * Math.min(lim, lowV);
+    this.leanLimit = Math.max(0.05, Math.min(lim, lowV)); const target = st * this.leanLimit;
     const rate = s.leanRate * lerp(3.4, 2.2, clamp(av / 55)); this.leanRef += clamp(target - this.leanRef, -rate * dt, rate * dt); this.leanRef = damp(this.leanRef, target, 3.2 * s.leanRate, dt);
     const rollRate = this.ang.dot(this.fwd), err = this.leanRef - this.lean;
     const coord = Math.atan(s.wb * GRAV * Math.tan(clamp(this.lean, -1.1, 1.1)) / Math.max(v * v, 12)) * Math.cos(this.lean);
     const crawl = 1 - smooth(1.5, 4.5, av);
-    let steer = lerp(coord, st * s.steerMax, crawl) - clamp(err, -0.3, 0.3) * 0.09 * smooth(5, 12, av);
+    let steer = lerp(coord, st * s.steerMax, crawl) - clamp(err, -0.3, 0.3) * 0.03 * smooth(5, 12, av);
     // rider counter-steers slides: point the front wheel along the direction of travel
-    const slide = av > 4 ? Math.atan2(this.vel.dot(this.left), Math.max(3, v)) : 0; if (loosen(this.rear) || Math.abs(slide) > 0.12) steer -= clamp(slide, -0.6, 0.6) * 0.75;
+    const slide = av > 4 ? Math.atan2(this.vel.dot(this.left), Math.max(3, v)) : 0; steer -= clamp(slide, -0.65, 0.65) * smooth(3, 7, av); // trail: the front wheel casters toward the direction of travel
     steer = clamp(steer, -s.steerMax, s.steerMax);
     this.steerAngle += clamp(damp(this.steerAngle, steer, 16, dt) - this.steerAngle, -7 * dt, 7 * dt); this.front.steer = this.steerAngle;
     // ---- wheels
@@ -320,5 +324,4 @@ export class Motorcycle {
   crash(why: string) { if (this.crashed) return; this.crashed = true; this.crashReason = why; this.crashVel.copy(this.pred); this.events.push('crash'); this.running = !['Engine drowned'].includes(why); }
   dispose() { if (this.patch) this.world.removeCollider(this.patch, false); this.world.removeRigidBody(this.body); }
 }
-const loosen = (w: Wheel) => w.contact && w.slip > 1.1;
 const ground2 = (m: Motorcycle) => m.rear.contact || m.front.contact;

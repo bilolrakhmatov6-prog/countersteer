@@ -16,12 +16,14 @@ export function hash2(x: number, y: number, s = 0): number {
   h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
-/** Value-gradient noise, roughly -1..1 */
+const PERM = new Uint8Array(1024), GX = new Float64Array(256), GY = new Float64Array(256);
+{ const r = rng(1337), p = Array.from({ length: 256 }, (_, i) => i); for (let i = 255; i > 0; i--) { const j = (r() * (i + 1)) | 0; [p[i], p[j]] = [p[j], p[i]]; } for (let i = 0; i < 1024; i++) PERM[i] = p[i & 255]; for (let i = 0; i < 256; i++) { GX[i] = Math.cos(i / 256 * TAU); GY[i] = Math.sin(i / 256 * TAU); } }
+/** Gradient noise, roughly -1..1 (table driven: world generation calls this tens of millions of times). */
 export function noise2(x: number, y: number, s = 0): number {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * xf * (xf * (xf * 6 - 15) + 10), v = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
-  const g = (ix: number, iy: number, fx: number, fy: number) => { const a = hash2(ix, iy, s) * TAU; return Math.cos(a) * fx + Math.sin(a) * fy; };
-  return 1.5 * lerp(lerp(g(xi, yi, xf, yf), g(xi + 1, yi, xf - 1, yf), u), lerp(g(xi, yi + 1, xf, yf - 1), g(xi + 1, yi + 1, xf - 1, yf - 1), u), v);
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * xf * (xf * (xf * 6 - 15) + 10), v = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
+  const X = (xi + s * 37) & 255, Y = (yi + s * 91) & 255, a = PERM[X] + Y, b = PERM[X + 1] + Y, g0 = PERM[a], g1 = PERM[b], g2 = PERM[a + 1], g3 = PERM[b + 1];
+  const p = GX[g0] * xf + GY[g0] * yf, q = GX[g1] * (xf - 1) + GY[g1] * yf, r = GX[g2] * xf + GY[g2] * (yf - 1), t = GX[g3] * (xf - 1) + GY[g3] * (yf - 1), m = p + (q - p) * u, n = r + (t - r) * u;
+  return 1.5 * (m + (n - m) * v);
 }
 export function fbm(x: number, y: number, oct: number, s = 0): number {
   let a = 0.5, f = 1, r = 0;

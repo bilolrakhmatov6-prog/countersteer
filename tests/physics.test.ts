@@ -29,7 +29,7 @@ describe('motorcycle dynamics', () => {
     console.log('air', air.toFixed(2), m.crashReason, 'v', m.speed.toFixed(1)); expect(air).toBeGreaterThan(0.4); expect(m.crashed).toBe(false);
   });
   it('front lifts in simulation mode and a panic front brake raises the rear', () => {
-    const { m, run } = make('kawasaki-ninja-h2', flat(), 0); m.assists.tc = false; let p = 0; run(3, (b) => { b.c.throttle = 1; b.c.shift = -1; p = Math.max(p, b.pitch); });
+    const { m, run } = make('kawasaki-ninja-h2', flat(), 0); m.assists.tc = false; let p = 0; run(3, (b) => { b.c.throttle = 0.6; b.c.shift = -1; p = Math.max(p, b.pitch); });
     console.log('wheelie', (p * 57.3).toFixed(0), m.crashReason); expect(p).toBeGreaterThan(0.2);
     const k = make('ktm-450-smr', flat(), 0); k.m.reset(0, 0, 0, 0, 20); let q = 0; k.run(2, (b) => { b.c.front = 1; b.c.shift = 1; q = Math.min(q, b.pitch); }); console.log('stoppie', (q * 57.3).toFixed(0), k.m.crashReason); expect(q).toBeLessThan(-0.08);
   });
