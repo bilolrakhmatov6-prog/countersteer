@@ -1,3 +1,3 @@
 #!/bin/bash
 # run several multi.cjs jobs in parallel: dev/three.sh "name|query|size|step|step" ...
-cd "$(dirname "$0")/.."; S=/tmp/claude-0/s/126530063018/scratchpad; for j in "$@"; do IFS='|' read -ra A <<< "$j"; timeout 115 node scripts/multi.cjs "${A[1]}" "$S/${A[0]}" "${A[2]}" "${A[@]:3}" > "$S/${A[0]}.log" 2>&1 & done; wait; for j in "$@"; do n="${j%%|*}"; echo "== $n"; head -c 2600 "$S/$n.log"; done
+cd "$(dirname "$0")/.."; S="${SHOTS:-/tmp/countersteer-shots}"; mkdir -p "$S"; for j in "$@"; do IFS='|' read -ra A <<< "$j"; timeout 115 node scripts/multi.cjs "${A[1]}" "$S/${A[0]}" "${A[2]}" "${A[@]:3}" > "$S/${A[0]}.log" 2>&1 & done; wait; for j in "$@"; do n="${j%%|*}"; echo "== $n"; head -c 2600 "$S/$n.log"; done
