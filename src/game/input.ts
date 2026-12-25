@@ -1,0 +1,31 @@
+import { clamp } from '../core/math';
+import type { Controls } from '../sim/Motorcycle';
+export type Action = 'throttle' | 'brake' | 'left' | 'right' | 'front' | 'clutch' | 'gearUp' | 'gearDown' | 'forward' | 'back' | 'camera' | 'reset' | 'lookBack' | 'horn' | 'lights' | 'pause' | 'map' | 'gate';
+export const ACTIONS: [Action, string][] = [['throttle', 'Accelerate'], ['brake', 'Brake (both)'], ['left', 'Lean left'], ['right', 'Lean right'], ['front', 'Front brake'], ['clutch', 'Clutch'], ['gearDown', 'Gear down'], ['gearUp', 'Gear up'], ['forward', 'Weight forward'], ['back', 'Weight back'], ['camera', 'Change camera'], ['reset', 'Reset motorcycle'], ['lookBack', 'Look behind'], ['horn', 'Horn'], ['lights', 'Headlight'], ['map', 'Map size'], ['gate', 'Drop checkpoint'], ['pause', 'Pause']];
+export type Binds = Record<Action, string>;
+export const defaultBinds = (): Binds => ({ throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', front: 'Space', clutch: 'ShiftLeft', gearDown: 'KeyQ', gearUp: 'KeyE', forward: 'ArrowUp', back: 'ArrowDown', camera: 'KeyC', reset: 'KeyR', lookBack: 'KeyB', horn: 'KeyH', lights: 'KeyL', map: 'KeyM', gate: 'KeyG', pause: 'Escape' });
+export const keyName = (c: string) => c.replace(/^Key|^Digit/, '').replace('ShiftLeft', 'Left Shift').replace('ShiftRight', 'Right Shift').replace('ControlLeft', 'Left Ctrl').replace('Escape', 'Esc').replace(/^Arrow(.*)/, '$1 arrow');
+/** Keyboard, gamepad and touch merged into analogue motorcycle controls. */
+export class Input {
+  binds = defaultBinds(); private down = new Set<string>(); private hit = new Set<Action>(); private gp: boolean[] = []; orbit = { x: 0, y: 0, t: 0 }; touch = { steer: 0, throttle: 0, brake: 0, active: false }; pad = ''; enabled = false; private st = 0; private th = 0; private br = 0; private fr = 0; private sh = 0; onAny: (() => void) | null = null; sens = 1; capture: ((c: string) => void) | null = null;
+  constructor(el: HTMLElement) {
+    addEventListener('keydown', (e) => { if (this.capture) { e.preventDefault(); const f = this.capture; this.capture = null; f(e.code); return; } if ((e.target as HTMLElement)?.tagName === 'INPUT') return; if (this.enabled && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab')) e.preventDefault(); if (e.repeat || e.ctrlKey && e.code !== this.binds.clutch || e.metaKey) return; this.onAny?.(); this.down.add(e.code); for (const [a, c] of Object.entries(this.binds)) if (c === e.code) this.hit.add(a as Action); });
+    addEventListener('keyup', (e) => this.down.delete(e.code)); addEventListener('blur', () => this.down.clear());
+    let drag = false; el.addEventListener('pointerdown', (e) => { this.onAny?.(); if (e.pointerType === 'mouse' || !this.enabled) { drag = true; el.setPointerCapture(e.pointerId); } }); el.addEventListener('pointerup', () => (drag = false)); el.addEventListener('pointercancel', () => (drag = false)); el.addEventListener('pointermove', (e) => { if (drag) { this.orbit.x -= e.movementX * 0.005; this.orbit.y = clamp(this.orbit.y + e.movementY * 0.004, -0.5, 1.2); this.orbit.t = 2.5; } });
+  }
+  private on(a: Action) { return this.down.has(this.binds[a]); }
+  press(a: Action) { this.hit.add(a); }
+  take(a: Action) { const h = this.hit.has(a); this.hit.delete(a); return h; }
+  clear() { this.hit.clear(); this.down.clear(); }
+  update(dt: number, c: Controls, speed: number) {
+    let steer = (this.on('right') ? 1 : 0) - (this.on('left') ? 1 : 0), thr = this.on('throttle') ? 1 : 0, brk = this.on('brake') ? 1 : 0, fr = this.on('front') ? 1 : 0, cl = this.on('clutch') ? 1 : 0, sh = (this.on('forward') ? 1 : 0) - (this.on('back') ? 1 : 0), analog = false;
+    if (this.touch.active) { steer = steer || this.touch.steer; thr = Math.max(thr, this.touch.throttle); brk = Math.max(brk, this.touch.brake); if (this.touch.steer) analog = true; }
+    const g = [...(navigator.getGamepads?.() ?? [])].find((x) => x && x.connected); this.pad = g ? g.id : ''; if (g) { const dz = (v: number) => (Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88), b = (i: number) => g.buttons[i]?.value ?? 0, sx = dz(g.axes[0] ?? 0); if (sx) { steer = Math.sign(sx) * Math.pow(Math.abs(sx), 1.35); analog = true; } thr = Math.max(thr, b(7)); brk = Math.max(brk, b(6)); fr = Math.max(fr, b(0) > 0.5 ? 1 : 0); cl = Math.max(cl, b(4)); const sy = dz(g.axes[1] ?? 0); if (sy) sh = clamp(-sy, -1, 1); const rx = dz(g.axes[2] ?? 0), ry = dz(g.axes[3] ?? 0); if (rx || ry) { this.orbit.x -= rx * dt * 2.6; this.orbit.y = clamp(this.orbit.y + ry * dt * 1.6, -0.5, 1.2); this.orbit.t = 1; } const map: [number, Action][] = [[5, 'gearUp'], [2, 'gearDown'], [3, 'camera'], [8, 'reset'], [9, 'pause'], [12, 'lights'], [11, 'lookBack'], [10, 'horn'], [13, 'map'], [15, 'gate']]; for (const [i, a] of map) { const p = !!g.buttons[i]?.pressed; if (p && !this.gp[i]) { this.hit.add(a); this.onAny?.(); } this.gp[i] = p; } }
+    // keyboards are on/off, so ramp them like a wrist and a body would
+    const to = (v: number, t: number, up: number, dn: number) => v + clamp(t - v, -dn * dt, up * dt); if (analog) this.st = steer * this.sens; else { const s = steer * (1 - 0.18 * clamp(speed / 60)), rv = Math.sign(s) !== Math.sign(this.st) && this.st !== 0; this.st = to(this.st, s, (rv ? 6 : 3.4) * this.sens, (rv ? 6 : 3.4) * this.sens); }
+    this.th = to(this.th, thr, 5, 9); this.br = to(this.br, brk, 4, 9); this.fr = to(this.fr, fr, 3.2, 9); this.sh = to(this.sh, sh, 5, 6); c.steer = clamp(this.st, -1, 1); c.throttle = this.th; c.brake = this.br; c.front = this.fr; c.clutch = cl; c.shift = this.sh; if (this.take('gearUp')) c.up = true; if (this.take('gearDown')) c.down = true;
+    this.orbit.t -= dt; if (this.orbit.t < 0 && speed > 2) { this.orbit.x *= Math.exp(-dt * 3); this.orbit.y *= Math.exp(-dt * 3); }
+  }
+  get lookBack() { return this.on('lookBack') || !!this.gp[11]; } get horn() { return this.on('horn') || !!this.gp[10]; }
+  rumble(s: number, w: number, ms: number) { for (const g of navigator.getGamepads?.() ?? []) { const v = (g as unknown as { vibrationActuator?: { playEffect(t: string, o: object): Promise<unknown> } })?.vibrationActuator; v?.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(s), weakMagnitude: clamp(w) }).catch(() => {}); } }
+}
