@@ -34,8 +34,8 @@ vec3 terrain(){
     vec3 cc=pow(c.rgb,vec3(2.2)); if(i==0) cc*=mix(vec3(.8,.92,.7),vec3(1.3,1.12,.82),mac); else if(i!=5) cc*=.72+mac*.55;
     float hw=w[i]*w[i]*(c.a+.18); tot+=hw; col+=cc*hw; nn+=vec3((m.xy*2.-1.),0.)*hw; ro+=m.z*hw; ao+=m.w*hw; }
   tot=max(tot,1e-4); col/=tot; nn/=tot; ro/=tot; ao/=tot; 
-  float flat_=smoothstep(.93,.995,N.y), mudw=w[2]; float wet=clamp(uWet+mudw*.35,0.,1.); col*=1.-.42*uWet*(1.-w[5])-.12*mudw; ro=mix(ro,.3,wet*.62*(1.-w[5]));
-  float pn=fbm2(vWP.xz*.23+11.)*1.2, pd=smoothstep(.66,.8,pn+uWet*.2)*smoothstep(.3,.9,uWet)*flat_*(1.-w[5])*(1.-w[4]*.7); col=mix(col,col*.45,pd); ro=mix(ro,.02,pd); nn*=1.-pd*.95;
+  float flat_=smoothstep(.93,.995,N.y), mudw=w[2]; float wet=clamp(uWet+mudw*.35,0.,1.); col*=1.-.42*uWet*(1.-w[5])-.12*mudw; ro=mix(ro,.42,wet*.6*(1.-w[5]));
+  float pn=fbm2(vWP.xz*.23+11.)*1.2, pd=smoothstep(.76,.88,pn+uWet*.2)*smoothstep(.3,.9,uWet)*flat_*(1.-w[5])*(1.-w[4]*.7); col=mix(col,col*.45,pd); ro=mix(ro,.05,pd); nn*=1.-pd*.95;
   float sn=smoothstep(.3,.62,uSnow*1.45*smoothstep(.55,.85,N.y)+mic*.3-.22)*step(.02,uSnow); col=mix(col,vec3(.8,.84,.9)*(.9+mac*.12),sn); ro=mix(ro,.72,sn); nn*=1.-.6*sn;
   vec3 T=normalize(cross(vec3(0.,0.,1.),N)),B=cross(N,T); tNor=normalize(N+(T*nn.x+B*nn.y)*(1.-far*.45)); tRough=clamp(ro,.02,1.); tAO=mix(1.,ao,.75); return col*mix(1.,ao,.35);
 }`).replace('#include <color_fragment>', 'diffuseColor.rgb=terrain();').replace('#include <roughnessmap_fragment>', 'float roughnessFactor=tRough;').replace('#include <normal_fragment_maps>', 'normal=normalize((viewMatrix*vec4(tNor,0.)).xyz);').replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse*=tAO; reflectedLight.indirectSpecular*=tAO;'); };

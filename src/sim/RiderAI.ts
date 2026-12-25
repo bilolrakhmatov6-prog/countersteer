@@ -8,7 +8,7 @@ export class RiderAI {
   constructor(public bike: Motorcycle, public course: Course, public skill: number, lane = 0) { this.lane = lane; bike.assists = { level: 2, auto: true, abs: true, tc: true }; }
   sync() { const q = this.course.path.nearest(this.bike.pos.x, this.bike.pos.z); this.i = q.i; this.stuck = 0; this.offT = 0; }
   update(dt: number, others: Motorcycle[]) {
-    const b = this.bike, p = this.course.path, c = b.c; if (b.crashed) { c.throttle = c.brake = c.steer = 0; return; }
+    const b = this.bike, p = this.course.path, c = b.c; c.front = c.clutch = 0; if (b.crashed) { c.throttle = c.brake = c.steer = 0; return; }
     if (this.i < 0) this.sync(); const q = p.nearest(b.pos.x, b.pos.z, this.i, 40), prev = this.i; this.i = q.i;
     let d = (q.i - prev) * p.step; if (p.closed) { if (d > p.length / 2) d -= p.length; if (d < -p.length / 2) d += p.length; } this.dist += d;
     const v = Math.max(0, b.speed), half = this.course.width * 0.5;

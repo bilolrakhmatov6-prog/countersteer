@@ -25,5 +25,6 @@ void main(){ vec2 uv=vUv; if(uDrop>.01) uv-=lens(uv)*.32; vec3 c;
   set(scene: THREE.Scene, cam: THREE.Camera) { this.rp.scene = scene; this.rp.camera = cam; }
   resize() { const s = this.r.getDrawingBufferSize(new THREE.Vector2()); this.composer.setSize(s.x, s.y); }
   render(dt: number) { const u = this.final.uniforms, s = this.r.getDrawingBufferSize(new THREE.Vector2()); u.uAsp.value = s.x / s.y; u.uT.value = (u.uT.value + dt) % 1000; u.uDrop.value = this.drops; this.composer.render(dt); }
+  set glow(v: number) { if (this.bloom) { this.bloom.enabled = v > 0; this.bloom.strength = v; } }
   dispose() { this.bloom?.dispose(); this.final.dispose(); this.composer.renderTarget1.dispose(); this.composer.renderTarget2.dispose(); this.composer.dispose(); }
 }
