@@ -207,7 +207,7 @@ export function makeCourse(w: World, c: { id: string; name: string; kind: Course
   for (let q = 0; q < passes; q++) { for (let i = 1; i < N * 1; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * acc * path.step)); if (path.closed) v[0] = Math.min(v[0], v[N - 1]); for (let i = N - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[path.idx(i + 1)] ** 2 + 2 * br * path.step)); }
   let T = 0; for (const x of v) T += path.step / x; const every = c.every ?? clamp(path.length / 10, 45, 160), n = Math.max(3, Math.round(path.length / every)), gates = [];
   for (let g = 1; g <= n; g++) { const s = path.closed ? (g % n) * path.length / n : g * path.length / n - (g === n ? 1 : 0), p = path.at(s); gates.push({ x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz), w: c.width }); }
-  return { ...c, gates, speed: v, par: [T * 1.06, T * 1.22, T * 1.5] };
+  return { ...c, gates, speed: v, par: [1.06, 1.22, 1.5].map((k) => T * k * (c.type === 'mud' ? 1.6 : 1)) as [number, number, number] }; // the estimate knows bends and jumps, not how deep mud holds a wheel back
 }
 
 /** Streams static colliders in and out around tracked positions. */
