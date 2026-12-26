@@ -6,7 +6,7 @@ import type { World } from '../world/World';
 import { U, type QualitySpec } from './shared';
 
 const enum K { Soft, Clod, Drop, Spark, Flake }
-const COL: Record<number, [number, number, number]> = { [Surf.Asphalt]: [0.32, 0.32, 0.32], [Surf.Concrete]: [0.45, 0.44, 0.42], [Surf.Dirt]: [0.33, 0.21, 0.13], [Surf.Grass]: [0.24, 0.2, 0.11], [Surf.Mud]: [0.12, 0.075, 0.045], [Surf.ThickMud]: [0.1, 0.055, 0.03], [Surf.SandyMud]: [0.25, 0.175, 0.105], [Surf.Bog]: [0.09, 0.07, 0.045], [Surf.Sand]: [0.6, 0.46, 0.3], [Surf.Rock]: [0.38, 0.35, 0.32], [Surf.Gravel]: [0.38, 0.33, 0.28], [Surf.Snow]: [0.9, 0.93, 0.97], [Surf.Ice]: [0.85, 0.92, 0.97], [Surf.Wood]: [0.3, 0.24, 0.18], [Surf.Water]: [0.75, 0.82, 0.85] };
+const COL: Record<number, [number, number, number]> = { [Surf.Asphalt]: [0.32, 0.32, 0.32], [Surf.Concrete]: [0.45, 0.44, 0.42], [Surf.Dirt]: [0.33, 0.21, 0.13], [Surf.Grass]: [0.24, 0.2, 0.11], [Surf.Mud]: [0.12, 0.075, 0.045], [Surf.ThickMud]: [0.1, 0.055, 0.03], [Surf.SandyMud]: [0.25, 0.175, 0.105], [Surf.Bog]: [0.09, 0.07, 0.045], [Surf.Sand]: [0.72, 0.57, 0.39], [Surf.Rock]: [0.38, 0.35, 0.32], [Surf.Gravel]: [0.38, 0.33, 0.28], [Surf.Snow]: [0.9, 0.93, 0.97], [Surf.Ice]: [0.85, 0.92, 0.97], [Surf.Wood]: [0.3, 0.24, 0.18], [Surf.Water]: [0.75, 0.82, 0.85] };
 
 /** CPU particle pool drawn as one soft-sprite point cloud. */
 export class Particles {
@@ -17,7 +17,7 @@ export class Particles {
     this.mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uH: { value: 700 }, uSunCol: U.uSunCol, uFogCol: U.uFogCol, uNight: U.uNight },
       vertexShader: 'attribute vec4 at; attribute vec3 col; varying vec3 c; varying float al,kd,sd; uniform float uH; void main(){ vec4 v=modelViewMatrix*vec4(position,1.); c=col; al=at.y*smoothstep(.15,.9,-v.z); kd=at.z; sd=at.w; gl_PointSize=min(at.x*uH/max(.1,-v.z),420.); gl_Position=projectionMatrix*v; if(al<.004) gl_Position=vec4(2.,2.,2.,1.); }',
       fragmentShader: `varying vec3 c; varying float al,kd,sd; uniform vec3 uSunCol,uFogCol; float h(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*4375.5);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-        void main(){ vec2 p=gl_PointCoord*2.-1.; float r=length(p); vec3 L=uSunCol*.34+uFogCol*.62; float a; if(kd<.5){ float k=n(p*1.7+sd*40.)*.6+n(p*3.9+sd*17.)*.4; a=smoothstep(1.,.15,r+k*.55-.1)*(.45+.55*k); } else if(kd<1.5){ float k=n(p*2.+sd*30.)*.5; a=step(r+k,.86); L*=.75+.4*(-p.y); } else if(kd<2.5){ a=smoothstep(1.,.3,r)*.75; L=L*1.1+.03; } else if(kd<3.5){ a=smoothstep(1.,.0,r); L=vec3(6.,3.2,1.)/max(c,.05); } else { a=smoothstep(1.,.35,r)*.85; } if(a*al<.01) discard; gl_FragColor=vec4(c*L,a*al); }` });
+        void main(){ vec2 p=gl_PointCoord*2.-1.; float r=length(p); vec3 L=uSunCol*.34+uFogCol*.62; float a; if(kd<.5){ float k=n(p*1.7+sd*40.)*.6+n(p*3.9+sd*17.)*.4; a=smoothstep(1.,.15,r+k*.55-.1)*(.45+.55*k); } else if(kd<1.5){ float k=n(p*2.+sd*30.)*.5; a=1.-smoothstep(.8,.92,r+k); L=(uSunCol*.2+uFogCol*.5)*(.75+.4*(-p.y)); } else if(kd<2.5){ a=smoothstep(1.,.3,r)*.75; L=L*1.1+.03; } else if(kd<3.5){ a=smoothstep(1.,.0,r); L=vec3(6.,3.2,1.)/max(c,.05); } else { a=smoothstep(1.,.35,r)*.85; } if(a*al<.01) discard; gl_FragColor=vec4(c*L,a*al); }` });
     this.points = new THREE.Points(this.geo, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 6;
   }
   setHeight(h: number, fov: number) { this.mat.uniforms.uH.value = h / (2 * Math.tan(fov * Math.PI / 360)); }

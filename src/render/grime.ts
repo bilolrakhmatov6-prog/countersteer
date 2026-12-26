@@ -47,16 +47,17 @@ const BODY = `
 #else
   diffuseColor.rgb*=1.-.18*wA; roughnessFactor=mix(roughnessFactor,min(roughnessFactor,.3),wA*.75);
 #endif
-  if(uDrops>.5&&wA>.03){ // beads that sit, and beads that run down
+  float gpx=length(fwidth(gp)), bf=1.-smoothstep(.22,.6,gpx*G_DROP); // detail finer than a pixel only shimmers, so it is faded out
+  if(uDrops>.5&&wA>.03&&bf>.01){ // beads that sit, and beads that run down
     vec3 an=abs(vRn); vec2 q=an.x>max(an.y,an.z)?gp.zy:an.y>an.z?gp.xz:gp.xy; float horiz=step(max(an.x,an.z),an.y); float amt=wA*(1.-.75*G_POR);
     vec2 g=q*G_DROP, id=floor(g), r=gh2(id), c=fract(g)-.5-(r-.5)*.55; float rad=(.13+.24*r.x)*smoothstep(1.-amt,1.12-amt,r.y); float d=length(c)/max(rad,.001), bead=rad>.02?1.-smoothstep(.72,1.,d):0.; vec2 bn=c/max(rad,.001)*bead;
     if(horiz<.5){ float col=floor(q.x*70.), hr=gh1(col); float yy=q.y*9.+uTime*(.35+.9*hr)*(.4+wA)+hr*17., cell=floor(yy), fy=fract(yy), on=step(1.-amt*.5,gh1(col*3.7+cell*1.3)); float wob=(vn3(vec3(q.y*30.,col,1.))-.5)*.5, dx=fract(q.x*70.)-.5-wob; float hd=on*(1.-smoothstep(.55,1.,length(vec2(dx/.3,(fy-.16)/.09)))), tr=on*(1.-smoothstep(.1,.22,abs(dx)))*step(.16,fy)*(1.-fy); bead=max(bead,hd); bn+=vec2(dx/.3,(fy-.16)/.09)*hd; roughnessFactor=mix(roughnessFactor,.08,tr*.8); diffuseColor.rgb*=1.-.12*tr; }
-    if(bead>.01){ vec3 dq1=dFdx(vViewPosition), dq2=dFdy(vViewPosition); vec2 s1=dFdx(q), s2=dFdy(q); vec3 T1=normalize(dq1*s2.y-dq2*s1.y+1e-9), B1=normalize(-dq1*s2.x+dq2*s1.x+1e-9); normal=normalize(normal-(T1*bn.x+B1*bn.y)*.55*bead); roughnessFactor=mix(roughnessFactor,.04,bead); metalnessFactor*=1.-.4*bead; diffuseColor.rgb*=1.-.15*bead; } }
+    bead*=bf; if(bead>.01){ vec3 dq1=dFdx(vViewPosition), dq2=dFdy(vViewPosition); vec2 s1=dFdx(q), s2=dFdy(q); vec3 T1=normalize(dq1*s2.y-dq2*s1.y+1e-9), B1=normalize(-dq1*s2.x+dq2*s1.x+1e-9); normal=normalize(normal-(T1*bn.x+B1*bn.y)*.55*bead); roughnessFactor=mix(roughnessFactor,.04,bead); metalnessFactor*=1.-.4*bead; diffuseColor.rgb*=1.-.15*bead; } }
   // --- dust: a film, thickest where it can settle
   { float d=clamp(dA*(.55+.55*max(0.,up)+.35*ex)*(.62+.55*t),0.,1.)*(1.-.85*wA); diffuseColor.rgb=mix(diffuseColor.rgb,uTone*2.5+.012,d*.82); roughnessFactor=mix(roughnessFactor,.93,d); metalnessFactor*=1.-.85*d; gCoat*=1.-d; }
   // --- mud: specks first, then clots that join up into a crust
-  if(mA>.004){ float m=mA*mix(.42,1.22,ex); float f=smoothstep(-.05,.09,m-(1.-t)); float sp=smoothstep(.0,.05,m*.55-(1.-vn3(gp*G_SPECK))*.62)*step(.03,m); float k=max(f,sp); if(k>.003){
-      float hgt=(mid*.55+fine*.45)*k; vec3 dq1=dFdx(-vViewPosition), dq2=dFdy(-vViewPosition); float h1=dFdx(hgt), h2=dFdy(hgt); vec3 R1=cross(dq2,normal), R2=cross(normal,dq1); float det=dot(dq1,R1); if(abs(det)>1e-12) normal=normalize(abs(det)*normal-sign(det)*(h1*R1+h2*R2)*(.012+.02*m));
+  if(mA>.004){ float m=mA*mix(.42,1.22,ex); float mv=m-(1.-t), aw=max(.07,fwidth(mv)*1.1), f=smoothstep(-aw,aw,mv-.02), sv=m*.55-(1.-vn3(gp*G_SPECK))*.62, sw=max(.03,fwidth(sv)*1.1), sp=smoothstep(-sw,sw,sv-.025)*step(.03,m)*(1.-smoothstep(.004,.012,gpx)*.6), film=smoothstep(-.42,.05,mv)*smoothstep(.05,.3,m)*(.42+.25*fine); float k=max(max(f,sp),film); if(k>.003){
+      float hgt=(mid*.55+fine*.45)*k; vec3 dq1=dFdx(-vViewPosition), dq2=dFdy(-vViewPosition); float h1=dFdx(hgt), h2=dFdy(hgt); vec3 R1=cross(dq2,normal), R2=cross(normal,dq1); float det=dot(dq1,R1); if(abs(det)>1e-12) normal=normalize(abs(det)*normal-sign(det)*(h1*R1+h2*R2)*(.012+.02*m)/(1.+gpx*gpx*90000.));
       float wetMud=clamp(max(fresh*.85,wA),0.,1.); vec3 mc=uTone*(.72+.6*fine)*mix(2.15,1.,wetMud); float crack=(1.-smoothstep(.0,.07,abs(vn3(gp*34.)-.5)))*(1.-wetMud)*smoothstep(.35,.8,f*m); mc*=1.-.45*crack;
       diffuseColor.rgb=mix(diffuseColor.rgb,mc,k*.97); roughnessFactor=mix(roughnessFactor,mix(.97,.34+.3*fine,wetMud*.8),k); metalnessFactor*=1.-k; gCoat*=1.-k; } }
 }`;
