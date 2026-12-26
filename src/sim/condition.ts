@@ -64,6 +64,8 @@ export class Condition {
   belly(q: number) { this.scr[3] = clamp(this.scr[3] + q); }
   /** Pressure washer: k = share of the job done this frame. Leaves the bike wet; it then has to dry. */
   wash(k: number, zone = -1) { for (let i = 0; i < N; i++) if (zone < 0 || zone === i) { this.mud[i] = Math.max(0, this.mud[i] - k); this.dust[i] = Math.max(0, this.dust[i] - k * 2); this.wet[i] = clamp(this.wet[i] + k * 3); } this.soot = Math.max(0, this.soot - k * 0.5); this.fresh = 1; }
+  /** Standing in the garage: everything dries, cloth slowest. */
+  rest(dt: number) { for (let i = 0; i < N; i++) { this.wet[i] = Math.max(0, this.wet[i] - dt * 0.012); this.rWet[i] = Math.max(0, this.rWet[i] - dt * 0.005); } this.fresh = Math.max(0, this.fresh - dt * 0.01); }
   launder() { this.rMud = zeros(); this.rDust = zeros(); this.rWet = zeros(); }
   repair() { this.scr = zeros(); this.panel = 0; this.soot = 0; } newTyres() { this.tyre = [0, 0]; }
   /** Engine cooling lost to caked radiators and fins. */

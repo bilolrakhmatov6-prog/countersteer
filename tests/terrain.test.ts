@@ -17,14 +17,14 @@ const cruise = (m: ReturnType<typeof make>['m'], v: number) => { m.c = { ...noCo
 
 describe('obstacles and tyres', () => {
   it('climbs a log one wheel at a time, tyre squashed around it', () => {
-    const g = new Plain(); log(g, 12, 0.13); const { m, run } = make('ktm-300-exc', g as GroundModel); m.reset(0, 0, 0, 0, 5);
+    const g = new Plain(); log(g, 12, 0.13); const { m, run } = make('ktm-300-exc-hardenduro', g as GroundModel); m.reset(0, 0, 0, 0, 5);
     let frontUp = -1, rearUp = -1, both = 0, maxPen = 0, comp = 0, top = 0; const y0 = m.pos.y;
     run(4, (b, t) => { cruise(b, 5); if (b.front.hit.surf === Surf.Wood && frontUp < 0) frontUp = t; if (b.rear.hit.surf === Surf.Wood && rearUp < 0) rearUp = t; if (b.front.con[1].pen > 0.002) both++; if (b.front.hit.surf === Surf.Wood) { maxPen = Math.max(maxPen, b.front.pen); comp = Math.max(comp, b.front.s); } top = Math.max(top, b.pos.y); });
     expect(m.crashed).toBe(false); expect(frontUp).toBeGreaterThan(0); expect(rearUp - frontUp).toBeGreaterThan(0.15); expect(both).toBeGreaterThan(0);
     expect(maxPen).toBeGreaterThan(0.015); expect(comp).toBeGreaterThan(m.spec.sagF * 1.15); expect(top - y0).toBeGreaterThan(0.05); expect(m.pos.z).toBeGreaterThan(14);
   });
   it('gets over roots, sticks and potholes on every kind of vehicle', () => {
-    for (const id of ['kawasaki-kx450', 'honda-crf110f', 'yamaha-yfz450r', 'bmw-r-1300-gs', 'yamaha-mt-07']) {
+    for (const id of ['kawasaki-kx450', 'honda-crf110f', 'yamaha-yfz450r', 'bmw-motorrad-r-1300-gs', 'yamaha-mt-07']) {
       const g = new Plain(); g.root(0, 10, 0.2, 2, 0.06); g.root(0, 10.5, -0.2, 2, 0.05); g.branch(0, 14, 0, 2, 0.025); g.pothole(0, 18, 0.45, 0.09); g.pothole(0.5, 18, 0.45, 0.09); g.pothole(-0.5, 18, 0.45, 0.09);
       const { m, run } = make(id, g as GroundModel); m.reset(0, 0, 0, 0, 6); let dip = 0, bump = 0; run(4.5, (b) => { cruise(b, 6); dip = Math.min(dip, b.front.hit.h); bump = Math.max(bump, b.front.hit.h); });
       expect(m.crashed, id).toBe(false); expect(bump, id).toBeGreaterThan(0.02); expect(m.pos.z, id).toBeGreaterThan(20); if (!m.spec.quad) expect(dip, id).toBeLessThan(-0.01);

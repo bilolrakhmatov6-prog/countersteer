@@ -1,23 +1,24 @@
 import { bikeById, BIKE_BY_ID, STARTER_BIKES, vehicleOf, type Vehicle } from '../data/bikes';
 import { elecOf, migrateOwned, migrateParts, partOf, SLOTS, stockBuild, stockElec, type Build, type Elec, type SlotId } from '../data/parts';
+import { Condition, type CondSave } from '../sim/condition';
 import { defaultOutfit, type Outfit } from '../data/outfit';
 import type { Quality } from '../render/shared';
 import { defaultBinds, mergeBinds, type Binds } from './input';
 /** One set of controls per kind of vehicle, plus a custom one that applies to everything when chosen. */
 export type CtlId = Vehicle | 'custom';
 export interface CtlProfile { binds: Binds; auto: boolean; autoClutch: boolean; wheelieAssist: boolean; sens: number; }
-export interface Settings { quality: Quality; mph: boolean; assist: number; ctlMode: 'auto' | CtlId; ctl: Record<CtlId, CtlProfile>; fov: number; blur: number; shake: number; master: number; engine: number; effects: number; traffic: number; dynRes: boolean; fps: boolean; }
+export interface Settings { quality: Quality; mph: boolean; assist: number; ctlMode: 'auto' | CtlId; ctl: Record<CtlId, CtlProfile>; fov: number; blur: number; shake: number; master: number; engine: number; effects: number; traffic: number; dynRes: boolean; fps: boolean; /** Free rides begin with the engine off. */ manual: boolean; /** Dirt, wear and damage build up. */ wear: boolean; /** Water beads on bodywork and kit. */ drops: boolean; }
 export interface CustomCourse { id: string; name: string; map: string; pts: [number, number][]; loop: boolean; laps: number; }
 export interface Stats { dist: number; time: number; air: number; bestAir: number; wheelie: number; bestWheelie: number; stoppie: number; top: number; crashes: number; races: number; wins: number; golds: number; near: number; mud: number; hills: number; mods: number; night: number; storm: number; online: number; gates: number; resets: number; quad: number; }
 export interface Best { time: number; lap: number; medal: number; bike: string; }
-export interface Profile { v: 1; cash: number; xp: number; sandbox: boolean; bike: string; /** Machines taken out so far. Every machine is free; this only counts towards the Collector award. */ owned: string[]; parts: Record<string, string[]>; garage: Record<string, { active: number; builds: Build[] }>; outfit: Outfit; best: Record<string, Best>; disc: string[]; ach: string[]; stats: Stats; custom: CustomCourse[]; settings: Settings; seen: boolean; }
+export interface Profile { v: 1; cash: number; xp: number; sandbox: boolean; bike: string; /** Machines taken out so far. Every machine is free; this only counts towards the Collector award. */ owned: string[]; parts: Record<string, string[]>; garage: Record<string, { active: number; builds: Build[] }>; outfit: Outfit; best: Record<string, Best>; disc: string[]; ach: string[]; stats: Stats; custom: CustomCourse[]; settings: Settings; seen: boolean; /** Dirt, wear and damage per machine, and what is on the rider's kit. */ cond: Record<string, CondSave>; kit: Pick<CondSave, 'rMud' | 'rDust' | 'rWet'> | null; }
 const KEY = 'countersteer.profile', GH = 'countersteer.ghost.';
 const guessQuality = (): Quality => { const m = matchMedia?.('(pointer: coarse)').matches; const c = navigator.hardwareConcurrency ?? 4; return m || c <= 2 ? 'low' : c <= 6 ? 'medium' : 'high'; };
 const ctl = (sens: number, x: Partial<CtlProfile> = {}): CtlProfile => ({ binds: defaultBinds(), auto: true, autoClutch: true, wheelieAssist: true, sens, ...x });
 export const defaultCtl = (id: CtlId) => ctl({ moto: 1, dirt: 1.15, atv: 0.9, custom: 1 }[id]);
-export const defaultSettings = (): Settings => ({ quality: guessQuality(), mph: false, assist: 1, ctlMode: 'auto', ctl: { moto: defaultCtl('moto'), dirt: defaultCtl('dirt'), atv: defaultCtl('atv'), custom: defaultCtl('custom') }, fov: 62, blur: 0.7, shake: 1, master: 0.8, engine: 0.9, effects: 0.9, traffic: 1, dynRes: true, fps: false });
+export const defaultSettings = (): Settings => ({ quality: guessQuality(), mph: false, assist: 1, ctlMode: 'auto', ctl: { moto: defaultCtl('moto'), dirt: defaultCtl('dirt'), atv: defaultCtl('atv'), custom: defaultCtl('custom') }, fov: 62, blur: 0.7, shake: 1, master: 0.8, engine: 0.9, effects: 0.9, traffic: 1, dynRes: true, fps: false, manual: true, wear: true, drops: true });
 const stats = (): Stats => ({ dist: 0, time: 0, air: 0, bestAir: 0, wheelie: 0, bestWheelie: 0, stoppie: 0, top: 0, crashes: 0, races: 0, wins: 0, golds: 0, near: 0, mud: 0, hills: 0, mods: 0, night: 0, storm: 0, online: 0, gates: 0, resets: 0, quad: 0 });
-const fresh = (): Profile => ({ v: 1, cash: 6000, xp: 0, sandbox: false, bike: STARTER_BIKES[0], owned: [...STARTER_BIKES], parts: {}, garage: {}, outfit: defaultOutfit(), best: {}, disc: [], ach: [], stats: stats(), custom: [], settings: defaultSettings(), seen: false });
+const fresh = (): Profile => ({ v: 1, cash: 6000, xp: 0, sandbox: false, bike: STARTER_BIKES[0], owned: [...STARTER_BIKES], parts: {}, garage: {}, outfit: defaultOutfit(), best: {}, disc: [], ach: [], stats: stats(), custom: [], settings: defaultSettings(), seen: false, cond: {}, kit: null });
 interface OldSettings { auto?: boolean; abs?: boolean; tc?: boolean; sens?: number; binds?: Partial<Record<string, string>>; }
 /** Saves from before each vehicle had its own controls, separate brakes and per-build electronics. */
 function upgrade(p: Profile): Settings {
@@ -36,6 +37,9 @@ addEventListener('pagehide', flush);
 export const ownsPart = (bike: string, slot: SlotId, id: string) => profile.sandbox || id === 'stock' || (SLOTS.find((s) => s.id === slot)?.parts.find((p) => p.id === id)?.price ?? 1) === 0 || !!profile.parts[bike]?.includes(slot + ':' + id);
 export const slot = (bike: string) => (profile.garage[bike] ??= { active: 0, builds: [stockBuild(bikeById(bike))] });
 export const activeBuild = (bike = profile.bike): Build => { const g = slot(bike); return g.builds[g.active] ?? g.builds[0]; };
+/** What a machine looks like right now. The kit goes with the rider from bike to bike. */
+export const loadCond = (bike: string, into = new Condition()) => { into.load({ ...profile.cond[bike], ...profile.kit }); if (!profile.cond[bike]) { into.mud.fill(0); into.dust.fill(0); into.wet.fill(0); into.scr.fill(0); into.tyre.fill(0); into.panel = into.soot = 0; } return into; };
+export function storeCond(bike: string, c: Condition) { const s = c.save(); profile.cond[bike] = s; profile.kit = { rMud: s.rMud, rDust: s.rDust, rWet: s.rWet }; changed(); }
 export const ctlId = (bike = profile.bike): CtlId => profile.settings.ctlMode === 'auto' ? vehicleOf(bikeById(bike)) : profile.settings.ctlMode;
 /** The control set in force for the current vehicle. */
 export const activeCtl = (): CtlProfile => profile.settings.ctl[ctlId()];

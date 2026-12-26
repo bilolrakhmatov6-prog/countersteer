@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math';
 import type { Condition } from '../sim/condition';
 import type { Wheel } from '../sim/Motorcycle';
-import { QUALITY, U, type Quality } from './shared';
+import { U } from './shared';
 
 /**
  * Weathering for the bike and the rider's kit. Every vertex carries which zones it belongs to (zw), where it sat when the
@@ -10,7 +10,9 @@ import { QUALITY, U, type Quality } from './shared';
  * The Condition numbers then decide coverage; the masks and noise decide where it lands first.
  */
 export interface Weather { uMudZ: { value: THREE.Vector4 }; uDustZ: { value: THREE.Vector4 }; uWetZ: { value: THREE.Vector4 }; uScr: { value: THREE.Vector4 }; uTone: { value: THREE.Color }; uMisc: { value: THREE.Vector4 }; uTime: { value: number }; uDrops: { value: number }; }
-export const weather = (): Weather => ({ uMudZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uDustZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uWetZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uScr: { value: new THREE.Vector4(0, 0, 0, 0) }, uTone: { value: new THREE.Color(0.11, 0.066, 0.036) }, uMisc: { value: new THREE.Vector4(0, 0, 0, 0) }, uTime: U.uTime, uDrops: { value: 1 } });
+/** Shared by every bike and rider so that one setting reaches them all. */
+export const DROPS = { value: 1 };
+export const weather = (): Weather => ({ uMudZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uDustZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uWetZ: { value: new THREE.Vector4(0, 0, 0, 0) }, uScr: { value: new THREE.Vector4(0, 0, 0, 0) }, uTone: { value: new THREE.Color(0.11, 0.066, 0.036) }, uMisc: { value: new THREE.Vector4(0, 0, 0, 0) }, uTime: U.uTime, uDrops: DROPS });
 const v4 = (o: THREE.Vector4, a: number[]) => o.set(a[0], a[1], a[2], a[3]);
 export function showBike(w: Weather, c: Condition) { v4(w.uMudZ.value, c.mud); v4(w.uDustZ.value, c.dust); v4(w.uWetZ.value, c.wet); v4(w.uScr.value, c.scr); w.uTone.value.setRGB(c.tone[0], c.tone[1], c.tone[2]); w.uMisc.value.set(c.fresh, c.soot, c.panel, 0); }
 export function showRider(w: Weather, c: Condition) { v4(w.uMudZ.value, c.rMud); v4(w.uDustZ.value, c.rDust); v4(w.uWetZ.value, c.rWet); w.uTone.value.setRGB(c.tone[0], c.tone[1], c.tone[2]); w.uMisc.value.set(c.fresh, 0, 0, 0); }
@@ -102,4 +104,3 @@ export function bikeZones(hz: number, rF: number, rR: number): Weigh {
     return 0.16 + 0.3 * low + 0.7 * Math.max(eF, eR) + 0.3 * under + onWheel * 0.5;
   };
 }
-export const dropsOn = (q: Quality) => (QUALITY[q].shadow > 0 ? 1 : 0);

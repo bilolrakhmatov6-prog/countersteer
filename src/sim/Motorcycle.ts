@@ -111,6 +111,9 @@ export class Motorcycle {
   }
   /** Gear ratio from crank to wheel at this instant. */
   ratioNow() { return this.spec.cvt ? this.cvtR : this.gear > 0 ? this.spec.ratios[this.gear - 1] : 0; }
+  /** −1..1: hips back as the front wheel meets a log, forward once the rear has to climb it. */
+  bump = 0;
+  private overObstacle() { const k = (w: Wheel) => Math.max(...w.con.map((q) => (q.pen > 0 && q.k > 1.5 && q.n.y < 0.985 ? 1 : 0))), f = k(this.front), r = k(this.rear); this.bump += ((f ? -1 : r ? 1 : 0) - this.bump) * (f || r ? 0.12 : 0.012); return this.bump * 0.4; }
   /** Kill switch when running, starter button when not. */
   ignition() { if (this.running) { this.running = false; this.killed = true; this.events.push('kill'); } else if (this.cranking <= 0 && this.stroke <= 0) { this.killed = false; if (this.spec.starter === 'kick') { this.events.push('kickonly'); return; } if (!this.assists.autoClutch && this.gear > 0 && this.clutchLever < 0.5) { this.events.push('needclutch'); return; } this.cranking = this.spec.ev ? 0.15 : 0.55 + clamp((60 - this.engineTemp) / 60) * 0.6 + this.flood * 0.5; this.events.push('starter'); } }
   get hasKick() { return this.spec.starter === 'kick' || this.spec.starter === 'both'; }
@@ -336,7 +339,7 @@ export class Motorcycle {
     this.hydraulics(dt, on);
     this.ride(dt, on, gF, gR, grounded, v, av);
     const wb = !W ? 0 : c.throttle > 0.05 || !gF ? -1 + (A.wheelieAssist ? clamp((this.pitch + this.pitchRate() * 0.25 - this.balance * 0.72) * 3, 0, 1.5) : 0) : -0.4; // hips go back to lift, forward to catch it
-    this.riderShift = damp(this.riderShift, clamp((W ? wb : 0) + c.shift + clamp(-this.gLong * 0.35, -0.4, 0.4), -1, 1), 7, dt);
+    this.riderShift = damp(this.riderShift, clamp((W ? wb : 0) + c.shift + (this.fine && Math.abs(c.shift) < 0.1 && !W ? this.overObstacle() : 0) + clamp(-this.gLong * 0.35, -0.4, 0.4), -1, 1), 7, dt);
     // ---- aero
     const wnd = v2.copy(this.vel).sub(this.ground.wind), sp = wnd.length(); this.F.addScaledVector(wnd, -0.5 * RHO * s.cda * (this.c.throttle > 0.95 && av > 35 ? 0.9 : 1) * sp);
     // ---- feet down and rear brake held while the engine is being started

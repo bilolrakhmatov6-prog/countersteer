@@ -39,7 +39,21 @@ export class Sound {
   private tone(type: OscillatorType, f: number, f2: number, g: number, dur: number, dest: AudioNode, delay = 0) { const c = this.ctx!, t = c.currentTime + delay, o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur); a.gain.setValueAtTime(0.0001, t); a.gain.exponentialRampToValueAtTime(g, t + 0.006); a.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(a).connect(dest); o.start(t); o.stop(t + dur + 0.02); }
   bang(g: number, f: number, d: number) { if (!this.ctx) return; this.burst(this.noise, 'bandpass', f * 3, 0.8, g, 0.002, d, this.eng, f); this.tone('sine', f, f * 0.4, g * 0.8, d * 1.5, this.eng); }
   shift(up: boolean, loud: number) { if (!this.ctx) return; this.burst(this.noise, 'bandpass', up ? 1500 : 1000, 2.5, 0.16, 0.002, 0.045, this.fx, 500); this.tone('square', 165, 70, 0.07, 0.05, this.fx); if (up && loud > 1.15 && Math.random() < 0.7) this.bang(0.13 * loud, 260, 0.06); }
-  start(s: Spec) { if (!this.ctx || s.ev) return; this.startT = 0.85; for (let i = 0; i < 5; i++) { this.burst(this.noise, 'bandpass', 620, 3, 0.13, 0.01, 0.12, this.fx, 420, i * 0.14); this.tone('sawtooth', 120, 85, 0.07, 0.12, this.fx, i * 0.14); } }
+  /** The starter motor turning the engine over for `dur` seconds: one groan per compression stroke. */
+  start(s: Spec, dur = 0.7) { if (!this.ctx) return; if (s.ev) { this.tone('sine', 330, 660, 0.08, 0.25, this.fx); this.burst(this.noise, 'bandpass', 1900, 5, 0.08, 0.001, 0.03, this.fx, 1200); return; } this.startT = dur + 0.1; const n = Math.max(2, Math.round(dur / 0.14)); this.burst(this.noise, 'bandpass', 3100, 6, 0.12, 0.002, 0.05, this.fx, 2200); for (let i = 0; i < n; i++) { this.burst(this.noise, 'bandpass', 620, 3, 0.13, 0.01, 0.12, this.fx, 420, i * 0.14); this.tone('sawtooth', 120, 85, 0.07, 0.12, this.fx, i * 0.14); } }
+  /** Lever swinging out, finding compression, the stroke itself, and the ways it can end. */
+  kick(e: string, s: Spec) {
+    if (!this.ctx) return; const big = clamp(s.bike.cc / 500, 0.25, 1.4);
+    if (e === 'kickout') { this.burst(this.noise, 'bandpass', 2700, 7, 0.14, 0.001, 0.04, this.fx, 1800); this.tone('triangle', 700, 420, 0.05, 0.06, this.fx); for (let i = 0; i < 5; i++) this.burst(this.noise, 'bandpass', 3400, 9, 0.05, 0.001, 0.018, this.fx, 2600, 0.3 + i * 0.09); }
+    else if (e === 'tdc') { this.burst(this.noise, 'highpass', 3000, 0.6, 0.05 + 0.04 * big, 0.03, 0.28, this.fx, 1400); this.tone('sine', 95, 70, 0.16, 0.12, this.fx); }
+    else if (e === 'kick') { for (let i = 0; i < 9; i++) this.burst(this.noise, 'bandpass', 2500 + i * 90, 8, 0.1, 0.001, 0.02, this.fx, 1900, i * 0.017); this.burst(this.brown, 'lowpass', 340, 0.8, 0.9 * big, 0.03, 0.17, this.fx, 80, 0.05); this.burst(this.noise, 'bandpass', 520, 1.2, 0.2, 0.03, 0.16, this.fx, 240, 0.06); }
+    else if (e === 'kickfail') { this.burst(this.brown, 'lowpass', 230, 0.7, 0.55 * big, 0.01, 0.19, this.eng, 55); this.burst(this.noise, 'bandpass', 360, 1, 0.16, 0.01, 0.13, this.eng, 150, 0.04); if (Math.random() < 0.4) this.bang(0.09 * s.loud, 120, 0.07); this.tone('triangle', 520, 300, 0.05, 0.07, this.fx, 0.22); }
+    else if (e === 'kickback') { this.bang(0.35, 90, 0.09); this.burst(this.noise, 'bandpass', 1500, 5, 0.4, 0.001, 0.08, this.fx, 700); this.tone('square', 190, 80, 0.12, 0.09, this.fx); }
+    else if (e === 'fire') { this.startT = 0; this.bang(0.2 * s.loud, 110, 0.08); this.bang(0.14 * s.loud, 150, 0.06); }
+    else if (e === 'rim') { this.tone('triangle', 410, 240, 0.2, 0.1, this.fx); this.burst(this.noise, 'bandpass', 900, 3, 0.3, 0.001, 0.05, this.fx, 500); }
+  }
+  /** Pressure washer. */
+  washer(on: boolean) { if (!this.ctx) return; this.set('spray', on ? 0.22 : 0); this.set('water', on ? 0.12 : 0, 2300); }
   /** Gear dogs clashing, and an engine that has been stalled or switched off. */
   grind() { if (!this.ctx) return; for (let i = 0; i < 6; i++) this.burst(this.noise, 'bandpass', 2300 + Math.random() * 900, 7, 0.16, 0.002, 0.035, this.fx, 1500, i * 0.024); }
   stop(stall: boolean) { if (!this.ctx) return; if (stall) { this.burst(this.brown, 'lowpass', 190, 0.7, 0.7, 0.004, 0.2, this.fx, 45); this.tone('sawtooth', 62, 24, 0.12, 0.2, this.fx); } else this.burst(this.noise, 'bandpass', 2600, 4, 0.1, 0.001, 0.025, this.fx, 1700); }
