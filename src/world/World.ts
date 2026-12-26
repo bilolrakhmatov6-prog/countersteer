@@ -4,6 +4,7 @@ import { clamp, lerp, noise2, Path, smooth, type P2 } from '../core/math';
 import type { GroundHit, GroundModel } from '../sim/Motorcycle';
 import { Surf, type GroundState } from '../sim/surfaces';
 
+const ease = (u: number) => u * u * (3 - 2 * u);
 export type MapId = 'mx' | 'forest' | 'nyc';
 /** Splat layers: A = grass, dirt, mud, sand · B = rock, snow, litter, asphalt */
 export const LAYER = { grass: 0, dirt: 1, mud: 2, sand: 3, rock: 4, snow: 5, litter: 6, asphalt: 7 } as const;
@@ -26,7 +27,35 @@ export class Terrain {
   dominant(k: number) { let best = 0, w = -1; for (let l = 0; l < 8; l++) { const v = l < 4 ? this.a[k * 4 + l] : this.b[k * 4 + l - 4]; if (v > w) { w = v; best = l; } } return best; }
 }
 
-export interface Solid { x: number; y: number; z: number; hx: number; hy: number; hz: number; yaw: number; shape: 'box' | 'cyl' | 'log' | 'dome'; climb?: boolean; id?: number; }
+/** Finer ground types painted over the splat layers: r gravel on dirt, then g thick, b sandy, a waterlogged on mud. Physics and the terrain shader read the same map. */
+export class Zones {
+  d: Uint8Array; constructor(public t: Terrain, public n = 1024) { this.d = new Uint8Array(n * n * 4); }
+  index(x: number, z: number) { const n = this.n, s = n / this.t.size; return (clamp(Math.floor((z - this.t.o) * s), 0, n - 1) * n + clamp(Math.floor((x - this.t.o) * s), 0, n - 1)) * 4; }
+  /** Mud character follows the lie of the land: broad noise picks thick or sandy patches, local hollows hold water. */
+  paintMud(seed: number) {
+    const { n, t, d } = this, c = t.size / n; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = t.o + (i + 0.5) * c, z = t.o + (j + 0.5) * c, k = t.index(x, z); if (t.layerAt(k, LAYER.mud) < 0.2) continue;
+      const a = noise2(x / 34, z / 34, seed), b = noise2(x / 27, z / 27, seed + 5), h = t.height(x, z), dip = (t.height(x + 5, z) + t.height(x - 5, z) + t.height(x, z + 5) + t.height(x, z - 5)) / 4 - h, q = (j * n + i) * 4;
+      d[q + 1] = 255 * smooth(0.02, 0.2, a); d[q + 2] = 255 * smooth(0.02, 0.2, -a) * smooth(-0.3, 0, b); d[q + 3] = 255 * smooth(0.02, 0.22, dip * 1.4 + b * 0.35); }
+  }
+  /** Gravelled stretches along a trail, between fractions a and b of its length. */
+  gravel(p: Path, a: number, b: number, half: number) { const c = this.t.size / this.n, r = Math.ceil(half / c) + 1; for (let s = a * p.length; s < b * p.length; s += c * 0.7) { const q = p.at(s); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) { const x = q.x + i * c, z = q.z + j * c, w = 1 - smooth(half * 0.75, half * 1.15, Math.hypot(i * c, j * c) + noise2(x * 0.4, z * 0.4, 8) * 0.6), k = this.index(x, z); this.d[k] = Math.max(this.d[k], 255 * w); } } }
+}
+
+/** Where rain collects. One tiling height tile is read by the tyres and, as a texture, by every ground shader, so the puddle you see is the one you hit. */
+export const POOL_N = 256, POOL_SIZE = 72, POOL_DEEP = 0.075;
+export const poolTile = (() => {
+  const d = new Float32Array(POOL_N * POOL_N), lat = (f: number, s: number) => { const g = new Float32Array(f * f); let r = s; for (let i = 0; i < g.length; i++) { r = (r * 16807) % 2147483647; g[i] = r / 2147483647; } return (u: number, v: number) => { const x = u * f, y = v * f, i = Math.floor(x), j = Math.floor(y), a = ease(x - i), b = ease(y - j), q = (p: number, o: number) => g[((o % f + f) % f) * f + ((p % f + f) % f)]; return lerp(lerp(q(i, j), q(i + 1, j), a), lerp(q(i, j + 1), q(i + 1, j + 1), a), b); }; };
+  const o = [lat(9, 11), lat(19, 23), lat(41, 57), lat(90, 91)], w = [0.5, 0.27, 0.15, 0.08]; let i = 0; for (let y = 0; y < POOL_N; y++) for (let x = 0; x < POOL_N; x++) d[i++] = o.reduce((s, f, k) => s + f(x / POOL_N, y / POOL_N) * w[k], 0);
+  // rank the values so that `pool` maps directly onto the share of ground that is under water
+  const sorted = Float32Array.from(d).sort(); for (let k = 0; k < d.length; k++) { let a = 0, b = d.length - 1; while (a < b) { const m = (a + b) >> 1; if (sorted[m] < d[k]) a = m + 1; else b = m; } d[k] = a / d.length; } return d;
+})();
+/** Metres of standing water for fill level `pool`; at 1 about a fifth of level ground is covered. */
+export function poolDepth(x: number, z: number, pool: number) {
+  const n = POOL_N, u = (x / POOL_SIZE - Math.floor(x / POOL_SIZE)) * n - 0.5, v = (z / POOL_SIZE - Math.floor(z / POOL_SIZE)) * n - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, q = (p: number, o: number) => poolTile[((o + n) % n) * n + ((p + n) % n)];
+  return (pool * 0.2 - lerp(lerp(q(i, j), q(i + 1, j), a), lerp(q(i, j + 1), q(i + 1, j + 1), a), b)) * POOL_DEEP / 0.2;
+}
+
+export interface Solid { x: number; y: number; z: number; hx: number; hy: number; hz: number; yaw: number; shape: 'box' | 'cyl' | 'log' | 'dome' | 'hole'; climb?: boolean; /** Small stuff on the trail, drawn differently from cut logs. */ kind?: 'root' | 'branch'; id?: number; }
 export class SolidHash {
   items: Solid[] = []; private cells = new Map<number, number[]>();
   constructor(public cell = 32) {}
@@ -61,7 +90,7 @@ export abstract class World implements GroundModel {
   abstract id: MapId; abstract name: string;
   terrain!: Terrain; state: GroundState = { wet: 0, snow: 0, temp: 20 }; wind = new Vector3();
   solids = new SolidHash(); decks: Deck[] = []; courses: Course[] = []; pois: Poi[] = []; water: WaterBody[] = []; seaLevel = -1e9;
-  puddle: Float32Array | null = null; mudMap: Uint8Array | null = null; trees: TreeSet = { x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), s: new Float32Array(0), kind: new Uint8Array(0), n: 0 };
+  puddle: Float32Array | null = null; zones: Zones | null = null; mudMap: Uint8Array | null = null; trees: TreeSet = { x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), s: new Float32Array(0), kind: new Uint8Array(0), n: 0 };
   spawn = { x: 0, z: 0, yaw: 0 }; spawns: { name: string; x: number; z: number; yaw: number }[] = [];
   abstract build(p: Progress): Promise<void>;
   regionName(_x: number, _z: number): string { return this.name; }
@@ -72,29 +101,32 @@ export abstract class World implements GroundModel {
     const t = this.terrain, h = t.height(x, z), e = t.cell * 0.5;
     const dx = (t.height(x + e, z) - t.height(x - e, z)) / (2 * e), dz = (t.height(x, z + e) - t.height(x, z - e)) / (2 * e), il = 1 / Math.sqrt(dx * dx + dz * dz + 1);
     o.h = h; o.nx = -dx * il; o.ny = il; o.nz = -dz * il; const k = t.index(x, z), l = t.dominant(k);
-    o.surf = LAYER_SURF[l]; o.sink = 0;
-    if (l === LAYER.mud) o.sink = this.mudMap ? this.mudMap[k] / 255 * 0.32 : 0.08; else if (l === LAYER.sand) o.sink = 0.07; else if (l === LAYER.snow) o.sink = 0.08;
+    o.surf = LAYER_SURF[l]; o.sink = 0; o.curv = 0; let bog = 0;
+    if (l === LAYER.mud) { o.sink = this.mudMap ? this.mudMap[k] / 255 * 0.32 : 0.08; const Z = this.zones; if (Z) { const q = Z.index(x, z), th = Z.d[q + 1], sa = Z.d[q + 2], wa = Z.d[q + 3]; if (Math.max(th, sa, wa) > 110) { if (wa >= th && wa >= sa) { o.surf = Surf.Bog; bog = 0.02 + wa / 255 * 0.07; } else if (th >= sa) { o.surf = Surf.ThickMud; o.sink *= 1.3; } else { o.surf = Surf.SandyMud; o.sink *= 0.75; } } } }
+    else if (l === LAYER.dirt && this.zones && this.zones.d[this.zones.index(x, z)] > 120) o.surf = Surf.Gravel; else if (l === LAYER.sand) o.sink = 0.07; else if (l === LAYER.snow) o.sink = 0.08;
     if (o.surf !== Surf.Asphalt && this.state.snow > 0.2) o.sink = Math.max(o.sink, this.state.snow * 0.07);
     o.water = this.seaLevel; if (this.puddle && this.puddle[k] > o.water) o.water = this.puddle[k];
-    this.over(x, z, o);
+    if (bog) o.water = Math.max(o.water, h + bog);
+    this.over(x, z, o); const pool = this.state.pool || 0; if (pool > 0.02 && o.ny > 0.985) { const d = poolDepth(x, z, pool); if (d > 0) o.water = Math.max(o.water, o.h + d); }
     const ids = this.solids.at(x, z);
     if (ids) for (const id of ids) { const s = this.solids.items[id]; if (s.climb) this.climb(s, x, y, z, o); }
     for (const d of this.decks) if (x > d.minX && x < d.maxX && z > d.minZ && z < d.maxZ) this.onDeck(d, x, y, z, o);
     return o;
   }
   private climb(s: Solid, x: number, y: number, z: number, o: GroundHit) {
+    if (s.shape === 'hole') { const ax = (x - s.x) / s.hx, az = (z - s.z) / s.hx, r2 = ax * ax + az * az; if (r2 >= 1) return; const rim = o.h; o.h -= s.hy * (1 - r2 * r2); const m = s.hy * 4 * r2 / s.hx, gx = -o.nx / o.ny + ax * m, gz = -o.nz / o.ny + az * m, l = 1 / Math.hypot(gx, 1, gz); o.nx = -gx * l; o.ny = l; o.nz = -gz * l; o.curv = r2 > 0.6 ? 9 : 0; const w = Math.max(this.state.pool || 0, this.state.wet - 0.4); if (w > 0.05) o.water = Math.max(o.water, rim - s.hy * (1 - Math.min(1, w * 1.3))); return; }
     const dx = x - s.x, dz = z - s.z, c = Math.cos(s.yaw), n = Math.sin(s.yaw), lx = dx * c - dz * n, lz = dx * n + dz * c; let top = -1e9, sx = 0, sz = 0;
     if (s.shape === 'log') { if (Math.abs(lx) < s.hx && Math.abs(lz) < s.hy) { const q = Math.sqrt(s.hy * s.hy - lz * lz); top = s.y + q; sz = lz / Math.max(q, 0.12); } }
     else if (s.shape === 'dome') { const r2 = (lx / s.hx) ** 2 + (lz / s.hz) ** 2; if (r2 < 1) { const q = Math.sqrt(1 - r2); top = s.y + s.hy * q; const m = s.hy / Math.max(q, 0.25); sx = lx / (s.hx * s.hx) * m; sz = lz / (s.hz * s.hz) * m; } }
     else if (Math.abs(lx) < s.hx && Math.abs(lz) < s.hz) top = s.y + s.hy;
-    if (top > o.h && top < y + 0.35) { o.h = top; const wx = sx * c + sz * n, wz = -sx * n + sz * c, l = 1 / Math.hypot(wx, 1, wz); o.nx = wx * l; o.ny = l; o.nz = wz * l; o.surf = s.shape === 'dome' ? Surf.Rock : s.shape === 'log' ? Surf.Wood : Surf.Concrete; o.sink = 0; }
+    if (top > o.h && top < y + 0.35) { o.h = top; o.curv = s.shape === 'log' ? 1 / s.hy : s.shape === 'dome' ? 1 / Math.max(0.1, Math.min(s.hx, s.hz)) : Math.max(s.hx - Math.abs(lx), s.hz - Math.abs(lz)) < 0.12 ? 9 : 0; const wx = sx * c + sz * n, wz = -sx * n + sz * c, l = 1 / Math.hypot(wx, 1, wz); o.nx = wx * l; o.ny = l; o.nz = wz * l; o.surf = s.shape === 'dome' ? Surf.Rock : s.shape === 'log' ? Surf.Wood : Surf.Concrete; o.sink = 0; }
   }
   private deckHint = new Map<Deck, number>();
   private onDeck(d: Deck, x: number, y: number, z: number, o: GroundHit) {
     let hint = this.deckHint.get(d) ?? -1; let q = d.path.nearest(x, z, hint, 12); if (q.d > d.half * 1.5 + 6) q = d.path.nearest(x, z); if (q.d > d.half * 1.5 + 6) return; this.deckHint.set(d, q.i);
     if (Math.abs(q.lat) > d.half) return; const p = d.path.pts[q.i], t = d.path.tan[q.i], al = (x - p.x) * t.x + (z - p.z) * t.z, i = q.i, j = d.path.idx(al > 0 ? i + 1 : i - 1); if (i === j && Math.abs(al) > d.path.step) return;
     const f = clamp(Math.abs(al) / d.path.step), h = lerp(d.y[i], d.y[j], f), g = i === j ? 0 : (d.y[j] - d.y[i]) / d.path.step * Math.sign(al || 1);
-    if (h > o.h && h < y + 0.6) { o.h = h; const l = 1 / Math.hypot(g, 1); o.nx = -g * t.x * l; o.ny = l; o.nz = -g * t.z * l; o.surf = d.surf; o.sink = 0; o.water = -1e9; }
+    if (h > o.h && h < y + 0.6) { o.h = h; const l = 1 / Math.hypot(g, 1); o.nx = -g * t.x * l; o.ny = l; o.nz = -g * t.z * l; o.surf = d.surf; o.sink = 0; o.curv = 0; o.water = -1e9; const pool = this.state.pool || 0; if (pool > 0.02) { const w = poolDepth(x, z, pool); if (w > 0) o.water = h + w; } }
   }
   /** Deck side rails become solid boxes so you cannot ride through them. */
   addRails(d: Deck) {
@@ -102,12 +134,16 @@ export abstract class World implements GroundModel {
       if ((ya + yb) / 2 - this.terrain.height(a.x, a.z) < 0.6) continue;
       for (const s of [-1, 1]) this.solids.add({ x: (a.x + b.x) / 2 + s * t.z * d.half, z: (a.z + b.z) / 2 - s * t.x * d.half, y: (ya + yb) / 2 + d.rail / 2, hx: 0.12, hy: d.rail / 2, hz: l / 2, yaw, shape: 'box' }); }
   }
+  /** Living root half buried across a trail. */
+  root(x: number, z: number, yaw: number, half: number, r: number) { this.solids.add({ x, z, y: this.groundY(x, z) - r * 0.25, hx: half, hy: r, hz: r, yaw, shape: 'log', climb: true, kind: 'root' }); }
+  /** Fallen stick lying on the ground: a small jolt, not an obstacle. */
+  branch(x: number, z: number, yaw: number, half: number, r: number) { this.solids.add({ x, z, y: this.groundY(x, z) + r * 0.3, hx: half, hy: r, hz: r, yaw, shape: 'log', climb: true, kind: 'branch' }); }
+  pothole(x: number, z: number, r: number, d: number) { this.solids.add({ x, z, y: this.groundY(x, z), hx: r, hy: d, hz: r, yaw: 0, shape: 'hole', climb: true }); }
   groundY(x: number, z: number) { return this.terrain.height(x, z); }
 }
 
 // ------------------------------------------------------------------ track building
 export type Feature = { s: number; len: number; f: (u: number) => number; name: string };
-const ease = (u: number) => u * u * (3 - 2 * u);
 export const Features = {
   table: (h: number, up: number, flat: number, down: number) => ({ len: up + flat + down, name: 'Tabletop', f: (u: number) => (u < up ? h * Math.pow(u / up, 1.55) : u < up + flat ? h : h * (1 - ease((u - up - flat) / down))) }),
   double: (h: number, up: number, gap: number, down: number) => ({ len: up + gap + down, name: 'Double', f: (u: number) => (u < up ? h * Math.pow(u / up, 1.5) : u < up + gap ? h * (0.25 + 0.75 * Math.pow(Math.abs(2 * (u - up) / gap - 1), 2.4)) : h * (1 - ease((u - up - gap) / down))) }),
@@ -162,7 +198,7 @@ export function stampTrack(t: Terrain, path: Path, o: StampOpts, mudMap?: Uint8A
 const LAT: Record<Course['type'], number> = { mx: 9.5, sx: 9.5, enduro: 6, sand: 7, mud: 4.5, rock: 4.2, road: 10.2, hill: 7, city: 7.5 };
 const VMAX: Record<Course['type'], number> = { mx: 24, sx: 15, enduro: 17, sand: 18, mud: 10, rock: 7, road: 62, hill: 19, city: 38 };
 export function makeCourse(w: World, c: { id: string; name: string; kind: Course['kind']; type: Course['type']; path: Path; width: number; laps: number; desc: string; every?: number; user?: boolean }): Course {
-  const { path } = c, N = path.pts.length, v = new Float32Array(N), hit = { h: 0, nx: 0, ny: 1, nz: 0, surf: 0, sink: 0, water: 0 };
+  const { path } = c, N = path.pts.length, v = new Float32Array(N), hit = { h: 0, nx: 0, ny: 1, nz: 0, surf: 0, sink: 0, water: 0, curv: 0 };
   const ys = path.pts.map((p) => { w.query(p.x, 500, p.z, hit); return hit.h; });
   const k = Math.max(1, Math.round(2.2 / path.step));
   for (let i = 0; i < N; i++) { const a = ys[path.idx(i - k)], b = ys[i], d = ys[path.idx(i + k)], dd = (a - 2 * b + d) / (k * path.step) ** 2; let m = Math.min(VMAX[c.type], Math.sqrt(LAT[c.type] / Math.max(Math.abs(path.curv[i]), 0.002)));
@@ -180,7 +216,7 @@ export class ColliderStreamer {
   constructor(private rapier: RAPIER.World, private world: World) {}
   update(dt: number, centres: P2[], force = false) {
     this.t -= dt; if (this.t > 0 && !force) return; this.t = 0.2; const want = new Set<number>();
-    for (const c of centres) this.world.solids.near(c.x, c.z, 34, (s) => { want.add(s.id!); if (!this.live.has(s.id!)) this.live.set(s.id!, this.make(s)); });
+    for (const c of centres) this.world.solids.near(c.x, c.z, 34, (s) => { if (s.shape === 'hole' || s.kind) return; want.add(s.id!); if (!this.live.has(s.id!)) this.live.set(s.id!, this.make(s)); });
     for (const [id, col] of this.live) if (!want.has(id)) { this.rapier.removeCollider(col, false); this.live.delete(id); }
   }
   private make(s: Solid) {

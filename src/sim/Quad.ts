@@ -5,7 +5,7 @@ import { Ctx, GRAV, Motorcycle, SUB, wheel, type Wheel } from './Motorcycle';
 import type { Spec } from './spec';
 import type { Surf } from './surfaces';
 
-const hit = { h: 0, nx: 0, ny: 1, nz: 0, surf: 0 as Surf, sink: 0, water: 0 }, t1 = new Vector3();
+const hit = { h: 0, nx: 0, ny: 1, nz: 0, surf: 0 as Surf, sink: 0, water: 0, curv: 0 }, t1 = new Vector3();
 
 /**
  * Four-wheeler. Engine, clutch, hydraulics and tyres come from Motorcycle, everything that makes a quad a quad is here:

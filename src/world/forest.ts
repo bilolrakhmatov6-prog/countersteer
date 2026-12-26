@@ -1,7 +1,7 @@
 import { clamp, fbm, lerp, noise2, Path, ridged, rng, smooth, type P2 } from '../core/math';
 import { Surf } from '../sim/surfaces';
 import { addPuddle } from './mx';
-import { Features as F, LAYER, makeCourse, makeDeck, placeFeatures, stampTrack, Terrain, World, type Progress } from './World';
+import { Features as F, LAYER, makeCourse, makeDeck, placeFeatures, stampTrack, Terrain, World, Zones, type Progress } from './World';
 
 const P = (...a: number[]): P2[] => { const o: P2[] = []; for (let i = 0; i < a.length; i += 2) o.push({ x: a[i], z: a[i + 1] }); return o; };
 const SNOW = 128;
@@ -56,6 +56,11 @@ export class ForestWilds extends World {
     const rock = (x: number, z: number, rad: number, h: number) => this.solids.add({ x, z, y: t.height(x, z) - 0.06, hx: rad, hy: h, hz: rad * (0.7 + r() * 0.5), yaw: r() * 6, shape: 'dome', climb: true });
     for (const tr of [single, hid]) for (let s = 40; s < tr.length - 20; s += 34 + r() * 46) log(tr.at(s), 2.4, 0.11 + r() * 0.11);
     for (let s = 30; s < peak.length - 10; s += 3 + r() * 6) { const p = peak.at(s), o = (r() - 0.5) * 3.8, z = 0.25 + r() * 0.5; rock(p.x + p.tz * o, p.z - p.tx * o, z, 0.07 + z * 0.2); }
+    // roots under the trees, fallen sticks everywhere, potholes on the forest road
+    const across = (p: { x: number; z: number; tx: number; tz: number }, w: number) => { const o = (r() - 0.5) * w; return { x: p.x + p.tz * o, z: p.z - p.tx * o, a: Math.atan2(p.tx, p.tz) + (r() - 0.5) * 1.2 }; };
+    for (const [tr, gap] of [[single, 7], [hid, 9], [lake, 13], [mud, 26]] as const) for (let s = 25; s < tr.length - 20; s += gap * (0.6 + r() * 1.4)) { const p = tr.at(s), q = across(p, 1.4); if (t.height(q.x, q.z) < 0.9) continue; if (r() < 0.66) for (let k = 0, m = 1 + Math.floor(r() * 4); k < m; k++) this.root(q.x + p.tx * k * 0.42, q.z + p.tz * k * 0.42, q.a + (r() - 0.5) * 0.5, 0.6 + r() * 1.1, 0.03 + r() * 0.055); else this.branch(q.x, q.z, q.a, 0.4 + r() * 0.8, 0.015 + r() * 0.022); }
+    for (let s = 30; s < loop.length - 10; s += 16 + r() * 34) { const q = across(loop.at(s), 5); if (t.height(q.x, q.z) < 0.9) continue; if (r() < 0.62) this.pothole(q.x, q.z, 0.3 + r() * 0.35, 0.045 + r() * 0.06); else this.branch(q.x, q.z, q.a, 0.4 + r() * 0.7, 0.014 + r() * 0.02); }
+    this.zones = new Zones(t); for (const [a, b] of [[0.03, 0.2], [0.3, 0.47], [0.62, 0.88]]) this.zones.gravel(loop, a, b, 3.2); this.zones.gravel(lake, 0.5, 0.7, 1.7); this.zones.paintMud(73);
     // solid boulders off the trails
     for (let i = 0; i < 1500; i++) { const x = (r() - 0.5) * 2900, z = (r() - 0.5) * 2900; if (this.trailDist(x, z) < 5 || t.height(x, z) < -1) continue; const q = 0.5 + r() * r() * 2.4; this.solids.add({ x, z, y: t.height(x, z) - q * 0.2, hx: q, hy: q * (0.55 + r() * 0.4), hz: q * (0.7 + r() * 0.5), yaw: r() * 6, shape: 'dome' }); }
     await prog(0.8, 'Planting forest'); this.plant(r);

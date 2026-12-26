@@ -2,17 +2,20 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { clamp, damp, lerp, noise2, smooth } from '../core/math';
 import type { Elec } from '../data/parts';
+import { Condition } from './condition';
 import { torqueAt, type Spec } from './spec';
-import { DIG, gripOf, SURF, Surf, type GroundState } from './surfaces';
+import { DIG, gripOf, isMud, MUD, pressureGrip, SURF, Surf, type GroundState } from './surfaces';
 
-export interface GroundHit { h: number; nx: number; ny: number; nz: number; surf: Surf; sink: number; water: number; }
-export const newHit = (): GroundHit => ({ h: 0, nx: 0, ny: 1, nz: 0, surf: Surf.Asphalt, sink: 0, water: -1e9 });
+export interface GroundHit { h: number; nx: number; ny: number; nz: number; surf: Surf; sink: number; water: number; /** 1 / radius of the obstacle under this point; 0 on open ground. */ curv: number; }
+export const newHit = (): GroundHit => ({ h: 0, nx: 0, ny: 1, nz: 0, surf: Surf.Asphalt, sink: 0, water: -1e9, curv: 0 });
+/** One place where the tyre bears on something. q = contact point relative to the hub, n = surface normal, pen = squash in metres, k = obstacle curvature. */
+export interface Contact { q: Vector3; n: Vector3; pen: number; k: number; }
 /** Highest rideable surface at or just above `y`. */
 export interface GroundModel { query(x: number, y: number, z: number, out: GroundHit): GroundHit; state: GroundState; wind: Vector3; }
 
 /** front = right-hand lever, rear = foot pedal (or handbrake), clutch = left lever. Nothing here combines the brakes. */
-export interface Controls { throttle: number; front: number; rear: number; clutch: number; steer: number; shift: number; wheelie: number; reverse: number; up: boolean; down: boolean; stand: boolean; }
-export const noControls = (): Controls => ({ throttle: 0, front: 0, rear: 0, clutch: 0, steer: 0, shift: 0, wheelie: 0, reverse: 0, up: false, down: false, stand: false });
+export interface Controls { throttle: number; front: number; rear: number; clutch: number; steer: number; shift: number; wheelie: number; reverse: number; up: boolean; down: boolean; stand: boolean; /** Kickstart held. */ kick: boolean; }
+export const noControls = (): Controls => ({ throttle: 0, front: 0, rear: 0, clutch: 0, steer: 0, shift: 0, wheelie: 0, reverse: 0, up: false, down: false, stand: false, kick: false });
 /** level 0 = simulation, 1 = standard, 2 = assisted. autoClutch off means the rider must work the lever and can stall. */
 export interface Assists { level: number; auto: boolean; autoClutch: boolean; wheelieAssist: boolean; }
 
@@ -21,14 +24,17 @@ export interface Wheel {
   slip: number; slipX: number; slipY: number; hit: GroundHit; point: Vector3; hub: Vector3; mu: number; mud: number; depth: number; temp: number;
   /** Lateral offset of the wheel from the centreline (+ = left), brake torque in use, disc temperature, ABS activity 0..1. */
   x: number; brake: number; disc: number; abs: number;
+  /** Up to two contacts (ground and obstacle at once), rim strike this step (N), tread wear 0..1, water carried by the tread 0..1. */
+  con: [Contact, Contact]; rim: number; wear: number; wet: number;
 }
-export const wheel = (front: boolean, R: number): Wheel => ({ front, R, s: 0, sv: 0, w: 0, angle: 0, steer: 0, load: 0, contact: false, pen: 0, slip: 0, slipX: 0, slipY: 0, hit: newHit(), point: new Vector3(), hub: new Vector3(), mu: 1, mud: 0, depth: 0, temp: 20, x: 0, brake: 0, disc: 20, abs: 0 });
+export const wheel = (front: boolean, R: number): Wheel => ({ front, R, s: 0, sv: 0, w: 0, angle: 0, steer: 0, load: 0, contact: false, pen: 0, slip: 0, slipX: 0, slipY: 0, hit: newHit(), point: new Vector3(), hub: new Vector3(), mu: 1, mud: 0, depth: 0, temp: 20, x: 0, brake: 0, disc: 20, abs: 0, con: [{ q: new Vector3(), n: new Vector3(0, 1, 0), pen: 0, k: 0 }, { q: new Vector3(), n: new Vector3(0, 1, 0), pen: 0, k: 0 }], rim: 0, wear: 0, wet: 0 });
 
 const RHO = 1.2, SUB = 6; export const GRAV = 9.81;
 /** Per-wheel scratch shared by the contact, tyre and suspension phases of a step. */
 class Ctx { n = new Vector3(); f = new Vector3(); l = new Vector3(); r = new Vector3(); u = new Vector3(); N = 0; vx = 0; den = 1; kp = 1; ap = 1; sy = 0; loose = false; muN = 0; bt = 0; react = 0; Fx = 0; Fy = 0; crr = 0; iw = 1; abs = false; }
 const WORLD_UP = new Vector3(0, 1, 0);
-const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vector3(), Fg = new Vector3(), q1 = new Quaternion(), m1 = new Matrix4(), tmpHit = newHit();
+const v1 = new Vector3(), v2 = new Vector3(), v3 = new Vector3(), v4 = new Vector3(), Fg = new Vector3(), q1 = new Quaternion(), m1 = new Matrix4(), tmpHit = newHit(), hitB = newHit();
+const SN = 13, sp3 = new Float64Array(SN * 8);
 /** Magic-formula style curve normalised so that sigma = 1 is the grip peak. */
 export const mf = (s: number, loose: boolean) => (loose ? Math.sin(1.25 * Math.atan(3.08 * s)) : Math.sin(1.45 * Math.atan(1.88 * s)));
 
@@ -52,7 +58,9 @@ export class Motorcycle {
   speed = 0; lean = 0; leanRef = 0; steerAngle = 0; pitch = 0; riderShift = 0; air = 0; airTime = 0; lastAir = 0; landG = 0; gLong = 0; gLat = 0;
   crashed = false; crashReason = ''; crashVel = new Vector3(); events: string[] = []; leanLimit = 0.8; mud = 0; wet = 0; odo = 0; pop = 0; limiter = false;
   protected pred = new Vector3(); private patch: RAPIER.Collider | null = null; private pc = new Vector3(1e9, 0, 0); protected uF = new Vector3(); protected uR = new Vector3(0, 1, 0); private shiftHold = 0;
-  colliders: RAPIER.Collider[] = [];
+  colliders: RAPIER.Collider[] = []; cond = new Condition();
+  /** Kickstarter. kick = lever travel 0..1 (≈0.3 = on compression), kickFoot = boot on the lever 0..1, prime = how carefully it was brought up to compression. */
+  kick = 0; kickFoot = 0; prime = 0; kickHeld = false; flood = 0; kicks = 0; killed = false; private stroke = 0; private kickOut = 0; rand: () => number = Math.random;
 
   constructor(public world: RAPIER.World, public ground: GroundModel, public spec: Spec, public groups = 0x0002ffff) {
     const s = spec;
@@ -82,7 +90,7 @@ export class Motorcycle {
     this.body.setRotation(q1, true); this.body.setLinvel({ x: f.x * speed, y: f.y * speed, z: f.z * speed }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.body.resetForces(true); this.body.resetTorques(true);
     this.front.s = this.spec.sagF; this.rear.s = this.spec.sagR; this.front.sv = this.rear.sv = 0; this.front.w = speed / this.front.R; this.rear.w = speed / this.rear.R;
-    this.gear = 1; this.shiftT = 0; this.shiftTo = 1; this.lever = this.pedal = this.clutchLever = this.cranking = 0; this.pF = this.pR = 0; this.cvtR = clamp(this.spec.idle * Math.PI / 20 / Math.max(0.5, this.rear.w), this.spec.ratios[0], this.spec.cvtLow); for (const w of this.wheels) { w.disc = 60; w.abs = 0; } this.crashed = false; this.crashReason = ''; this.leanRef = 0; this.air = 0; this.we = Math.max(this.spec.idle * Math.PI / 30, 0); this.running = true; this.boost = 0;
+    this.gear = 1; this.shiftT = 0; this.shiftTo = 1; this.lever = this.pedal = this.clutchLever = this.cranking = 0; this.pF = this.pR = 0; this.cvtR = clamp(this.spec.idle * Math.PI / 20 / Math.max(0.5, this.rear.w), this.spec.ratios[0], this.spec.cvtLow); for (const w of this.wheels) { w.disc = 60; w.abs = 0; } this.crashed = false; this.crashReason = ''; this.leanRef = 0; this.air = 0; this.we = Math.max(this.spec.idle * Math.PI / 30, 0); this.running = true; this.boost = 0; this.kick = this.kickFoot = this.stroke = 0; this.kickHeld = false; this.killed = false; this.flood = 0;
     while (speed > 0 && this.gear < this.spec.gears && this.rear.w * this.spec.ratios[this.gear - 1] * 30 / Math.PI > this.spec.redline * 0.8) this.gear++;
     if (!this.assists.autoClutch && speed < 1 && !this.spec.ev && !this.spec.cvt) this.gear = 0; // a manual clutch starts in neutral
     this.shiftTo = this.gear; this.we = Math.max(this.we, this.gear && !this.spec.cvt ? this.rear.w * this.spec.ratios[this.gear - 1] : 0); this.clutch = speed > 3 ? 1 : 0; this.thr = 0; this.read(); this.pred.copy(this.vel);
@@ -104,7 +112,31 @@ export class Motorcycle {
   /** Gear ratio from crank to wheel at this instant. */
   ratioNow() { return this.spec.cvt ? this.cvtR : this.gear > 0 ? this.spec.ratios[this.gear - 1] : 0; }
   /** Kill switch when running, starter button when not. */
-  ignition() { if (this.running) { this.running = false; this.events.push('kill'); } else if (this.cranking <= 0) { if (!this.assists.autoClutch && this.gear > 0 && this.clutchLever < 0.5) { this.events.push('needclutch'); return; } this.cranking = 0.7; this.events.push('starter'); } }
+  ignition() { if (this.running) { this.running = false; this.killed = true; this.events.push('kill'); } else if (this.cranking <= 0 && this.stroke <= 0) { this.killed = false; if (this.spec.starter === 'kick') { this.events.push('kickonly'); return; } if (!this.assists.autoClutch && this.gear > 0 && this.clutchLever < 0.5) { this.events.push('needclutch'); return; } this.cranking = this.spec.ev ? 0.15 : 0.55 + clamp((60 - this.engineTemp) / 60) * 0.6 + this.flood * 0.5; this.events.push('starter'); } }
+  get hasKick() { return this.spec.starter === 'kick' || this.spec.starter === 'both'; }
+  /**
+   * Working the kickstarter. Hold: the boot swings the lever out and eases it down until the piston comes up on compression.
+   * Release: a full stroke. Whether it fires depends on the priming, the throttle, engine temperature and a flooded cylinder.
+   */
+  kickInput(held: boolean, dt: number) {
+    if (!this.hasKick || this.crashed) { this.kickHeld = false; return; } const s = this.spec, still = this.vel.length() < 1.6;
+    if (this.stroke > 0) { // leg drives the lever through
+      this.stroke -= dt; this.kick = Math.min(1, this.kick + dt / 0.17); this.kickFoot = 1;
+      if (this.stroke <= 0) this.kickResult();
+    } else if (held && still && !this.running && this.cranking <= 0) {
+      if (!this.kickHeld) { if (!this.assists.autoClutch && this.gear > 0 && this.clutchLever < 0.5) { this.events.push('needclutch'); return; } this.kickHeld = true; this.prime = 0; this.killed = false; this.events.push('kickout'); }
+      this.kickFoot = Math.min(1, this.kickFoot + dt / 0.28); if (this.kickFoot > 0.95) { const was = this.kick; this.kick = Math.min(0.3, this.kick + dt * 0.55); this.prime = this.kick / 0.3; if (was < 0.3 && this.kick >= 0.3) this.events.push('tdc'); }
+    } else if (this.kickHeld) { this.kickHeld = false; if (this.kickFoot > 0.6 && still && !this.running) { this.stroke = 0.2; this.kicks++; this.events.push('kick'); } }
+    else { this.kick = Math.max(0, this.kick - dt * 3.2); if (this.running || !held) this.kickFoot = Math.max(0, this.kickFoot - dt * 2.6); }
+    this.flood = Math.max(0, this.flood - dt * 0.012); void s;
+  }
+  private kickResult() {
+    const s = this.spec, thr = this.c.throttle, warm = clamp((this.engineTemp - 25) / 45), big = clamp((s.bike.cc / (s.bike.layout === 'single2t' || s.bike.layout === 'single' ? 1 : 2) - 200) / 300);
+    if (this.flood > 0.5 && thr > 0.8) { this.flood *= 0.35; this.we = 40; this.events.push('kickfail'); return; } // wide open throttle clears a flooded cylinder
+    let p = 0.12 + 0.68 * this.prime ** 1.5 + 0.16 * warm - big * 0.1 * (1 - this.prime); p *= 1 - this.flood * 0.85; if (thr > 0.35) { p *= 0.5; this.flood = clamp(this.flood + 0.3); } else if (thr > 0.02) p += 0.08; else this.flood = clamp(this.flood + 0.04);
+    this.we = Math.max(this.we, 45); if (this.rand() < Math.min(0.97, p)) { this.running = true; this.kicks = 0; this.we = s.idle * Math.PI / 30 * (1.25 + thr); this.events.push('fire'); }
+    else if (big > 0.5 && this.prime < 0.5 && this.rand() < 0.35) { this.kick = 0.1; this.events.push('kickback'); } else this.events.push('kickfail');
+  }
   /** Keep a small heightfield under the bike so bodywork collides with terrain. */
   private updatePatch() {
     if (Math.hypot(this.pos.x - this.pc.x, this.pos.z - this.pc.z) < 7 && Math.abs(this.pos.y - this.pc.y) < 6) return;
@@ -126,36 +158,43 @@ export class Motorcycle {
     if (w.front) { q1.setFromAxisAngle(u, -w.steer); wf.applyQuaternion(q1); wl.applyQuaternion(q1); }
     const wd = v4.crossVectors(wf, wl).normalize(); if (wd.y > 0) wd.negate();
     const rt = Math.min(sp.tireW * 0.5, w.R * 0.35), core = w.R - rt;
-    let best = -1e9, bx = 0, by = 0, bz = 0; const hit = w.hit;
-    for (let k = -3; k <= 3; k++) {
-      const th = k * 0.34, c = Math.cos(th) * core, s = Math.sin(th) * core, px = hub.x + wd.x * c + wf.x * s, py = hub.y + wd.y * c + wf.y * s, pz = hub.z + wd.z * c + wf.z * s;
+    const hit = w.hit, half = this.fine ? 6 : 3, stp = this.fine ? 0.18 : 0.34, pr = w.front ? sp.tpF : sp.tpR, kt = sp.kt * Math.pow(pr, 0.8);
+    let best = -1e9, bx = 0, by = 0, bz = 0, cnt = 0;
+    for (let k = -half; k <= half; k++) {
+      const th = k * stp, c = Math.cos(th) * core, s = Math.sin(th) * core, px = hub.x + wd.x * c + wf.x * s, py = hub.y + wd.y * c + wf.y * s, pz = hub.z + wd.z * c + wf.z * s;
       this.ground.query(px, py + 0.35, pz, tmpHit);
-      const inf = SURF[tmpHit.surf], bump = inf.rough * noise2(px * inf.freq * 2.2, pz * inf.freq * 2.2, 7) * (1 - 0.5 * this.ground.state.snow);
+      const inf = SURF[tmpHit.surf], bump = inf.rough * (0.7 + 0.3 * pr) * noise2(px * inf.freq * 2.2, pz * inf.freq * 2.2, 7) * (1 - 0.5 * this.ground.state.snow);
       const pen = (tmpHit.h + bump - tmpHit.sink * 0.75 + rt - py) * tmpHit.ny;
+      const o = cnt++ * 8; sp3[o] = pen; sp3[o + 1] = px; sp3[o + 2] = py; sp3[o + 3] = pz; sp3[o + 4] = tmpHit.nx; sp3[o + 5] = tmpHit.ny; sp3[o + 6] = tmpHit.nz; sp3[o + 7] = tmpHit.curv;
       if (pen > best) { best = pen; bx = px; by = py; bz = pz; Object.assign(hit, tmpHit); }
     }
+    // a tyre wraps over an obstacle: the ground and the log (or both walls of a rut) can carry load at the same time
+    const [A, B] = w.con; let pB = 0, oB = -1; A.pen = Math.max(0, best); A.k = hit.curv; A.n.set(hit.nx, hit.ny, hit.nz); A.q.set(bx, by, bz).sub(hub).addScaledVector(A.n, A.pen - rt); B.pen = 0;
+    if (best > 0) { for (let i = 0; i < cnt; i++) { const o = i * 8, p = sp3[o]; if (p <= 0) continue; const q = p * Math.min(1, (1 - (sp3[o + 4] * hit.nx + sp3[o + 5] * hit.ny + sp3[o + 6] * hit.nz)) * 6); if (q > pB) { pB = q; oB = o; } }
+      if (oB >= 0 && pB > 0.0005) { B.pen = pB; B.k = sp3[oB + 7]; B.n.set(sp3[oB + 4], sp3[oB + 5], sp3[oB + 6]); B.q.set(sp3[oB + 1], sp3[oB + 2], sp3[oB + 3]).sub(hub).addScaledVector(B.n, sp3[oB] - rt); } else pB = 0; }
     w.depth = Math.max(0, hit.water - (hub.y - w.R));
     const n = x.n.set(hit.nx, hit.ny, hit.nz); // (wf no longer needed past here; recomputed below)
     w.contact = best > 0; w.pen = Math.max(0, best); w.point.set(bx - n.x * rt, by - n.y * rt, bz - n.z * rt);
-    w.load = 0; let N = 0;
+    if (pB > 0) { const f = pB / (pB + best); n.multiplyScalar(best).addScaledVector(B.n, pB); w.pen = n.length(); n.normalize(); hitB.nx = B.q.x + hub.x - B.n.x * sp3[oB]; hitB.ny = B.q.y + hub.y - B.n.y * sp3[oB]; hitB.nz = B.q.z + hub.z - B.n.z * sp3[oB]; w.point.x += (hitB.nx - w.point.x) * f; w.point.y += (hitB.ny - w.point.y) * f; w.point.z += (hitB.nz - w.point.z) * f; }
+    w.load = 0; w.rim = 0; let N = 0;
     const r = x.r.subVectors(w.point, this.pos), vc = v4.crossVectors(this.ang, r).add(this.vel);
     if (w.contact) {
       const vn = vc.dot(n) + w.sv * u.dot(n);
-      N = Math.max(0, sp.kt * w.pen - 900 * vn); N = Math.min(N, sp.mass * GRAV * 14);
+      N = Math.max(0, kt * w.pen - 900 * vn); const lim = rt * 1.15; if (w.pen > lim) { w.rim = kt * 2.5 * (w.pen - lim); N += w.rim; } // the rim meets the ground N = Math.min(N, sp.mass * GRAV * 14);
     }
     w.load = N;
     const f = x.f; if (w.front) f.set(0, 0, 1).applyQuaternion(this.quat).applyQuaternion(q1.setFromAxisAngle(u, -w.steer)); else f.copy(this.fwd);
     const wlN = w.front ? v1.copy(this.left).applyQuaternion(q1).dot(n) : this.left.dot(n);
     f.addScaledVector(n, -f.dot(n)).normalize(); const l = x.l.crossVectors(n, f);
     const vx = vc.dot(f), vy = vc.dot(l), info = SURF[hit.surf], loose = !info.paved;
-    w.mu = gripOf(sp.tire, hit.surf, this.ground.state) * (1 - 0.18 * clamp(w.mud) * (info.paved ? 1 : 0));
+    w.mu = gripOf(sp.tire, hit.surf, this.ground.state) * (1 - 0.18 * clamp(w.mud) * (info.paved ? 1 : 0)) * pressureGrip(pr, hit.surf) * (1 - w.wear * (info.paved ? 0.1 + 0.3 * this.ground.state.wet : 0.24));
     if (w.depth > 0.02 && info.paved) w.mu *= 1 - clamp(w.depth * 6) * clamp((Math.abs(vx) - 12) / 25) * 0.6; // aquaplaning
-    const muN = w.mu * N, kp = loose ? 0.2 : 0.11, ap = loose ? 0.22 : 0.13, v0 = 2.2, den = Math.max(Math.abs(vx), v0);
+    const muN = w.mu * N, kp = loose ? 0.2 : 0.11, ap = (loose ? 0.22 : 0.13) * (1 + 0.35 * (1 - pr)), v0 = 2.2, den = Math.max(Math.abs(vx), v0);
     const camber = clamp(wlN, -0.95, 0.95) * (sp.quad ? 0.12 : 1), tanC = camber / Math.sqrt(1 - camber * camber);
     // camber thrust: equivalent slip that yields N*tan(camber), limited by grip
     const cs = Math.sign(tanC) * Math.tan(Math.asin(Math.min(0.95, Math.abs(tanC) * 0.96 / Math.max(0.05, w.mu))) / (loose ? 1.25 : 1.45)) / (loose ? 3.08 : 1.88);
     const sy = -vy / den / ap - cs;
-    x.N = N; x.vx = vx; x.den = den; x.kp = kp; x.ap = ap; x.sy = sy; x.loose = loose; x.muN = muN; x.crr = info.crr; x.iw = w.front ? sp.iWheelF : sp.iWheelR; x.Fx = x.Fy = x.react = 0;
+    x.N = N; x.vx = vx; x.den = den; x.kp = kp; x.ap = ap; x.sy = sy; x.loose = loose; x.muN = muN; x.crr = info.crr * (info.paved ? 1 + 0.7 * (1 / pr - 1) : 1 + 0.25 * (pr - 1)); x.iw = w.front ? sp.iWheelF : sp.iWheelR; x.Fx = x.Fy = x.react = 0;
     // ABS watches wheel slip and bleeds pressure off, then lets it back in several times a second
     let bt = w.brake; x.abs = (w.front ? this.el.absF : this.el.absR) && Math.abs(vx) > 1.5; if (x.abs && bt > 0) { const cap = muN * w.R * [0.8, 0.92, 1][this.el.absLevel] * Math.sqrt(Math.max(0.05, 1 - mf(Math.min(1, Math.abs(sy)), loose) ** 2)) + 4; if (bt > cap) { w.abs = 1; bt = cap * (1 - [0.16, 0.09, 0.04][this.el.absLevel] * (Math.sin(this.clock * 95 + (w.front ? 0 : 2)) > 0 ? 1 : 0)); } } x.bt = bt;
   }
@@ -172,7 +211,7 @@ export class Motorcycle {
   protected strut(w: Wheel, x: Ctx, dt: number, torque: Vector3) {
     const sp = this.spec, { u, n, f, l, r, vx, N } = x, hit = w.hit, k0 = (w.front ? sp.kF : sp.kR) * this.side, trav = w.front ? sp.travF : sp.travR, xs = w.s / trav, hub = w.hub; let Fx = x.Fx / SUB, Fy = x.Fy / SUB, react = x.react / SUB; const info = SURF[hit.surf];
     // rolling resistance, deep mud / sand plough, water
-    const sink = hit.sink * clamp(N / (sp.mass * 4 * this.side)), plough = N * (info.crr + sink * 0.5) * clamp(vx / 1.5, -1, 1) + sink * 110 * this.side * vx;
+    const sink = hit.sink * clamp(N / (sp.mass * 4 * this.side)), md = MUD[hit.surf]?.drag ?? 1, plough = N * (x.crr + sink * 0.5 * md) * clamp(vx / 1.5, -1, 1) + sink * 110 * md * this.side * vx;
     const wd2 = clamp(w.depth, 0, 1), drag = 0.5 * 1000 * wd2 * sp.tireW * 1.1 * vx * Math.abs(vx) * 0.35 + wd2 * 240 * vx;
     const soft = clamp(hit.sink * 14), dig = !w.front && soft > 0 ? DIG[sp.tire] * soft * N * Math.tanh((w.w * w.R - vx) / 5) : 0; Fx += dig; react += dig * w.R; w.w -= dig * w.R / x.iw * dt * 0.5;
     Fx -= clamp(plough + drag, -sp.mass * 9, sp.mass * 9);
@@ -195,9 +234,11 @@ export class Motorcycle {
     torque.add(new Vector3().crossVectors(r, P)).add(new Vector3().crossVectors(rc, Plon)).addScaledVector(this.left, -react);
     // grime
     const spd = Math.abs(vx);
-    if (w.contact && (hit.surf === Surf.Mud || (hit.surf === Surf.Dirt && this.ground.state.wet > 0.35))) w.mud = Math.min(1, w.mud + dt * 0.12 * Math.min(1, spd / 6)); else if (w.contact) w.mud = Math.max(0, w.mud - dt * 0.012 * Math.min(1, spd / 10));
+    const mt = MUD[hit.surf]; if (w.contact && (mt || (hit.surf === Surf.Dirt && this.ground.state.wet > 0.35))) w.mud = Math.min(1, w.mud + dt * 0.12 * (mt?.stick ?? 0.7) * Math.min(1, spd / 6)); else if (w.contact) w.mud = Math.max(0, w.mud - dt * 0.012 * Math.min(1, spd / 10));
     if (w.depth > 0.05) w.mud = Math.max(0, w.mud - dt * 0.4);
+    const damp1 = w.contact ? (w.depth > 0.004 ? 1 : this.ground.state.wet * 0.7) : 0; w.wet += (damp1 - w.wet) * Math.min(1, dt * (damp1 > w.wet ? 4 : 0.25 + spd * 0.03));
   }
+  /** More contact samples around the tyre: on for the player, off for distant rivals. */ fine = true;
   protected F = new Vector3(); protected T = new Vector3(); pF = 0; pR = 0; thr = 0; protected lastDrive = 0; private avgLoad = 1000; protected clock = 0; protected side = 1; private cx = [new Ctx(), new Ctx()]; private popT = 0; private autoPedal = 0; private stallT = 0; private launch = 1;
 
   /** Engine + clutch + gearbox + rear wheel for one substep. Returns torque delivered to the wheel. */
@@ -287,7 +328,9 @@ export class Motorcycle {
     let e = 1; const helper = s.cvt || A.autoClutch; if (!s.ev && helper && wIn < Math.max(s.idle * 1.35, s.redline * 0.26)) e = clamp((this.rpm - s.idle * 1.05) / (s.redline * 0.42)) * (0.25 + 0.75 * this.thr) + clamp((wIn - s.idle * 0.8) / (s.idle * 0.6)) * 0.35;
     this.launch = damp(this.launch, hasLever && helper ? 1 - clamp(e) : 0, 9, dt); const dip = hasLever && this.shiftT > 0 && !s.quick && helper ? 0.8 : 0, tgt = !hasLever || !on ? 0 : Math.max(c.clutch, slip ? 1 : 0, dip, this.launch * 0.85); // the rider's own fingers do the automatic clutch work too
     this.clutchLever += clamp(tgt - this.clutchLever, -12 * dt, 16 * dt); const pull = hasLever ? Math.max(c.clutch, slip ? this.clutchLever : 0) : 0; e *= 1 - smooth(0.25, 0.72, pull); this.clutch = on ? damp(this.clutch, e, e > this.clutch ? 45 : 90, dt) : 0;
-    // ---- starter and stalling
+    this.kickInput(c.kick, dt);
+    // ---- starter and stalling. With the clutch out and the wheel turning, a stalled engine bump-starts
+    if (!this.running && on && hasLever && !this.killed && this.cranking <= 0 && this.gear > 0 && this.clutch > 0.6 && wIn > s.idle * 0.75 && gR) { this.running = true; this.events.push('fire'); }
     if (this.cranking > 0) { this.cranking -= dt; if (this.cranking <= 0 && on) { this.running = true; this.we = Math.max(this.we, s.idle * Math.PI / 30); this.events.push('fire'); } }
     if (this.running && on && !helper && hasLever && this.gear > 0 && this.shiftT <= 0 && this.clutch > 0.35 && this.rpm < s.idle * 0.42) { this.stallT += dt; if (this.stallT > 0.09) { this.running = false; this.stallT = 0; this.events.push('stall'); } } else this.stallT = 0;
     this.hydraulics(dt, on);
@@ -305,12 +348,10 @@ export class Motorcycle {
     this.gLong = damp(this.gLong, F.dot(this.fwd) / m / GRAV, 12, dt); this.gLat = damp(this.gLat, F.dot(this.left) / m / GRAV, 12, dt);
     // ---- heat
     const load = this.thr * this.rpm / s.redline, heat = s.ev ? 0.3 : 1;
-    this.engineTemp += dt * (load * 4.6 * s.heat * heat + 0.35 * (this.running ? 1 : 0) - (this.engineTemp - this.ground.state.temp) * (0.0085 + 0.0011 * av) * (this.front.depth > 0.1 ? 1.5 : 1));
+    this.engineTemp += dt * (load * 4.6 * s.heat * heat + 0.35 * (this.running ? 1 : 0) - (this.engineTemp - this.ground.state.temp) * (0.0085 + 0.0011 * av) * (1 - 0.35 * this.cond.clog) * (this.front.depth > 0.1 ? 1.5 : 1));
     // ---- air time
     if (!this.front.contact && !this.rear.contact) this.air += dt; else { if (this.air > 0.25) { this.lastAir = this.air; this.landG = clamp(-(this.pred.y - 0) / 9); this.events.push('land'); } this.air = 0; }
     this.odo += av * dt;
-    const splashing = Math.max(this.front.depth, this.rear.depth); this.wet = clamp(this.wet + dt * (splashing > 0.05 ? 0.6 : this.ground.state.wet > 0.5 ? 0.05 : -0.02));
-    this.mud = clamp(damp(this.mud, Math.max(this.front.mud, this.rear.mud) * 0.95, 0.12, dt) - (splashing > 0.3 ? dt * 0.15 : 0));
   }
   /** Rider balance, steering and wheels. Four-wheelers replace this. */
   protected ride(dt: number, on: boolean, gF: boolean, gR: boolean, grounded: boolean, v: number, av: number) {
@@ -378,9 +419,9 @@ export class Motorcycle {
     else if (this.pitch < -1.25 && this.air < 0.1) why = 'Over the bars';
     else if ((this.front.s >= this.spec.travF * 1.035 || this.rear.s >= this.spec.travR * 1.035) && Math.max(this.front.load, this.rear.load) > this.spec.mass * GRAV * [9, 13, 18][this.assists.level] * (1 + 0.45 * clamp((this.spec.travF - 0.13) / 0.18))) why = 'Landed too hard';
     else if (Math.min(this.front.depth, this.rear.depth) > 1.05) why = 'Engine drowned';
-    if (why) this.crash(why);
+    this.cond.step(this, dt); if (this.wheels.some((w) => w.rim > 0)) this.wheels.forEach((w) => { if (w.rim > 6000) this.events.push('rim'); }); if (why) this.crash(why);
   }
-  crash(why: string) { if (this.crashed) return; this.crashed = true; this.crashReason = why; this.crashVel.copy(this.pred); this.events.push('crash'); this.running = !['Engine drowned'].includes(why); }
+  crash(why: string) { if (this.crashed) return; this.crashed = true; this.crashReason = why; this.crashVel.copy(this.pred); this.cond.hit(clamp(this.lean / 0.7, -1, 1), this.pred.length(), why === 'Over the bars' || why === 'Impact'); this.events.push('crash'); this.running = !['Engine drowned'].includes(why); }
   /** Steering input that follows a path of curvature k (+ = right) at speed v. Used by the AI riders. */
   steerFor(k: number, v: number) { return Math.atan(Math.max(v * v, 6) * k / GRAV) / this.leanLimit; }
   dispose() { if (this.patch) this.world.removeCollider(this.patch, false); this.world.removeRigidBody(this.body); }

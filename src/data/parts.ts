@@ -97,7 +97,7 @@ export const STICKERS = ['none', 'bolt', 'star', 'skull', 'crown', 'eagle', 'wre
 export interface Build {
   name: string; bike: string; parts: Partial<Record<SlotId, string>>;
   paint: { c1: string; c2: string; frame: string; rim: string; seat: string; finish: Finish; graphic: string; sticker: string; number: string; plate: string; led: string };
-  tune: { stiffF: number; stiffR: number; damp: number; rebound: number; height: number; gearing: number; brakeBias: number; pressF: number; pressR: number; reach: number };
+  tune: { stiffF: number; stiffR: number; damp: number; rebound: number; height: number; gearing: number; brakeBias: number; pressF: number; pressR: number; reach: number; /** Tyre pressure, 1 = recommended. */ tireF: number; tireR: number };
   elec?: Elec;
 }
 /** Brake and traction electronics, stored with each build. */
@@ -111,7 +111,7 @@ const RIM: Partial<Record<Category, string>> = { mx: '#22252a', classic: '#c9ccd
 export function stockBuild(b: Bike): Build {
   const mx = b.cat === 'mx' || b.cat === 'supermoto' || b.cat === 'enduro';
   return { name: 'Stock', bike: b.id, parts: {}, paint: { c1: b.c1, c2: b.c2, frame: b.brand === 'KTM' ? '#f26a10' : b.brand === 'Ducati' && b.year > 2000 ? '#9b1022' : mx ? '#3b3e43' : '#17181a', rim: RIM[b.cat] ?? '#17181a', seat: '#16171a', finish: b.cat === 'classic' || b.cat === 'custom' ? 'metallic' : 'gloss', graphic: 'factory', sticker: 'none', number: String((b.cc || 80) % 97 + 3), plate: 'CSTR 01', led: '#3fd0ff' },
-    tune: { stiffF: 1, stiffR: 1, damp: 1, rebound: 1, height: 0, gearing: 1, brakeBias: 0.65, pressF: 1, pressR: 1, reach: 0 }, elec: stockElec(b) };
+    tune: { stiffF: 1, stiffR: 1, damp: 1, rebound: 1, height: 0, gearing: 1, brakeBias: 0.65, pressF: 1, pressR: 1, reach: 0, tireF: 1, tireR: 1 }, elec: stockElec(b) };
 }
 export const partOf = (build: Build, slot: SlotId): Part => { const s = SLOTS.find((x) => x.id === slot)!; return s.parts.find((x) => x.id === build.parts[slot]) ?? s.parts[0]; };
 

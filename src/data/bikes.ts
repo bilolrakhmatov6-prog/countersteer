@@ -151,6 +151,10 @@ export const BIKES: Bike[] = R.map(([brand, model, year, cat, layout, cc, hp, hp
   ({ id: slug(`${brand}-${model}`), brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb: wb / 1000, seat: seat / 1000, gears, top, price, c1, c2 }));
 for (const r of Q) { const [brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb, seat, gears, top, price, c1, c2, drive, tf, tr, df, dr, w, irs, cvt, style] = r; BIKES.push({ id: slug(`${brand}-${model}`), brand, model, year, cat, layout, cc, hp, hpRpm, tq, tqRpm, redline, kg, wb: wb / 1000, seat: seat / 1000, gears, top, price, c1, c2, quad: { drive, trackF: tf / 1000, trackR: tr / 1000, rF: df * 0.0127, rR: dr * 0.0127, w: w / 1000, irs, cvt, style } }); }
 /** Which control layout a vehicle uses. */
+/** How the engine is started. Taken from the real machines: older two-strokes and classics are kick only, some small and vintage bikes have both. */
+export type Starter = 'kick' | 'electric' | 'both' | 'none';
+const KICK = new Set(['kawasaki-kx500', 'honda-cr500r', 'yamaha-yz125', 'suzuki-rm250', 'ktm-125-sx', 'fantic-xx-250', 'suzuki-rm-z450', 'yamaha-rd350', 'triumph-bonneville-t120', 'harley-davidson-panhead-bobber', 'pitster-pro-lxr-155', 'yamaha-banshee-350', 'honda-fourtrax-250r']), BOTH = new Set(['kawasaki-klx110r', 'honda-crf110f', 'kawasaki-z1-900', 'honda-cb750-four', 'bmw-motorrad-r-80-g-s', 'beta-rr-300-racing']);
+export const starterOf = (b: Bike): Starter => (b.layout === 'ev' ? 'none' : KICK.has(b.id) ? 'kick' : BOTH.has(b.id) ? 'both' : 'electric');
 export const vehicleOf = (b: Bike): Vehicle => (b.quad ? 'atv' : isDirt(b.cat) || b.cat === 'supermoto' ? 'dirt' : 'moto');
 export const BIKE_BY_ID = new Map(BIKES.map((b) => [b.id, b]));
 export const bikeById = (id: string): Bike => BIKE_BY_ID.get(id) ?? BIKES[1];

@@ -1,4 +1,4 @@
-import { bikeById, isDirt, type Bike, type Category } from '../data/bikes';
+import { bikeById, isDirt, type Bike, type Category, starterOf, type Starter } from '../data/bikes';
 import { elecOf, partOf, SLOTS, slotsFor, type Build, type Elec, type Fx } from '../data/parts';
 import { clamp, lerp } from '../core/math';
 import type { TireId } from './surfaces';
@@ -14,7 +14,7 @@ export interface Spec {
   tire: TireId; cda: number; maxLean: number; leanRate: number; steerMax: number; stability: number; loud: number; topKmh: number;
   /** Brake hydraulics: response rate (1/s), disc heat capacity (J/K), fade onset (C), cold bite, lever free play. */
   line: number; bheatF: number; bheatR: number; fade: number; cold: number; free: number; elec: Elec; quick: boolean; handbrake: string;
-  kt: number; quad: Bike['quad'] | null; cvt: boolean; cvtLow: number;
+  starter: Starter; kt: number; /** Tyre pressures: relative to recommended, and the recommended values in bar. */ tpF: number; tpR: number; barF: number; barR: number; quad: Bike['quad'] | null; cvt: boolean; cvtLow: number;
 }
 interface Geo { cg: number; cz: number; rake: number; rF: number; rR: number; w: number; tF: number; tR: number; cda: number; lean: number; rate: number; steer: number; brake: number; spread: number; tire: TireId; sag: number; }
 const G = {
@@ -39,7 +39,7 @@ Object.assign(G, { sportquad: QG, racequad: { ...QG, cg: .53, tF: .27, tR: .28, 
 const D = Math.PI / 180;
 
 export function resolveSpec(build: Build): Spec {
-  const b = bikeById(build.bike), q = b.quad ?? null, g = q ? { ...G[b.cat], rF: q.rF, rR: q.rR, w: q.w } : G[b.cat], t: Build['tune'] = Object.assign({ brakeBias: 0.65, pressF: 1, pressR: 1, reach: 0 }, build.tune), youth = b.cat === 'youthquad';
+  const b = bikeById(build.bike), q = b.quad ?? null, g = q ? { ...G[b.cat], rF: q.rF, rR: q.rR, w: q.w } : G[b.cat], t: Build['tune'] = Object.assign({ brakeBias: 0.65, pressF: 1, pressR: 1, reach: 0, tireF: 1, tireR: 1 }, build.tune), youth = b.cat === 'youthquad';
   const fx: Required<Fx> = { hp: 1, tq: 1, redline: 1, kg: 0, brake: 1, heat: 1, shift: 1, clutch: 1, inertia: 1, damping: 1, travel: 1, drag: 1, lean: 1, steer: 1, loud: 1, top: 1, stability: 1, line: 1, bheat: 1, fade: 1, cold: 1, brakeR: 1, free: 1 };
   for (const s of slotsFor(b)) { const f = partOf(build, s.id).fx; if (f) for (const k in f) { const key = k as keyof Fx; if (key === 'kg') fx.kg += f.kg!; else fx[key] *= f[key]!; } }
   const ev = b.layout === 'ev', twoStroke = b.layout === 'single2t', riderKg = youth ? 45 : 80, kg = b.kg + fx.kg, mass = kg + riderKg, dirt = isDirt(b.cat);
@@ -58,7 +58,7 @@ export function resolveSpec(build: Build): Spec {
   const boost = partOf(build, 'boost').id;
   const tq = b.tq * fx.tq, iEng = (ev ? 0.012 : 0.004 + b.cc * 0.000018 + (b.layout === 'vtwin45' ? 0.03 : 0)) * fx.inertia;
   return {
-    bike: b, kg, riderKg, mass, wb: b.wb, cgH, cgZ, rake, rF: g.rF, rR: g.rR, tireW: g.w,
+    bike: b, starter: starterOf(b), kg, riderKg, mass, wb: b.wb, cgH, cgZ, rake, rF: g.rF, rR: g.rR, tireW: g.w,
     iWheelF: q ? (youth ? 0.12 : 0.34) : b.cat === 'pit' ? 0.16 : 0.42, iWheelR: q ? (youth ? 0.13 : 0.4) : b.cat === 'pit' ? 0.2 : 0.62, unsprF: q ? (youth ? 5 : 10) : b.cat === 'pit' ? 8 : 14, unsprR: q ? (youth ? 5 : 12) : b.cat === 'pit' ? 10 : 18,
     travF, travR, kF, kR, cF: 2 * zeta * Math.sqrt(kF * mass * 0.5), cR: 2 * zeta * Math.sqrt(kR * mass * 0.5), reb: 1.35 * t.rebound, sagF, sagR,
     ixx: mass * (0.1 + b.wb * b.wb * 0.055), iyy: mass * (0.06 + b.wb * b.wb * 0.045 + (q ? 0.05 : 0)), izz: mass * (q ? 0.13 : 0.075),
@@ -66,7 +66,8 @@ export function resolveSpec(build: Build): Spec {
     ratios, gears: n, bodyMass: mass - (q ? (youth ? 20 : 44) : b.cat === 'pit' ? 18 : 32), shiftTime: (ev ? 0 : 0.16) * fx.shift, clutchCap: tq * 1.9 * fx.clutch, heat: fx.heat,
     brakeF: mass * 9.81 * g.rF * 1.12 * g.brake * fx.brake * t.pressF, brakeR: mass * 9.81 * g.rR * 0.62 * g.brake * fx.brake * fx.brakeR * t.pressR, bias: t.brakeBias,
     line: 20 * fx.line, bheatF: 1150 * fx.bheat * clamp(mass / 280, 0.5, 1.6), bheatR: 620 * fx.bheat * clamp(mass / 280, 0.5, 1.6), fade: 330 * fx.fade, cold: fx.cold, free: clamp(0.12 * fx.free * (1 + 0.6 * t.reach), 0.02, 0.25), elec: elecOf(build, b), quick: partOf(build, 'ecu').id === 'race' || ev, handbrake: partOf(build, 'handbrake').id,
-    kt: q ? 75000 : 190000, quad: q, cvt, cvtLow: topRatio * 3.6,
+    // carcass stiffness at the recommended pressure (bar): low-pressure knobblies are far softer than road tyres
+    kt: q ? 75000 : b.cat === 'pit' ? 95000 : dirt ? 130000 : b.cat === 'adventure' ? 165000 : 185000, tpF: t.tireF, tpR: t.tireR, barF: q ? 0.3 : b.cat === 'pit' ? 1.1 : dirt ? 0.95 : b.cat === 'trail' ? 1.5 : 2.4, barR: q ? 0.28 : b.cat === 'pit' ? 1.1 : dirt ? 0.95 : b.cat === 'trail' ? 1.7 : 2.7, quad: q, cvt, cvtLow: topRatio * 3.6,
     tire: (tireSel === 'stock' ? g.tire : tireSel) as TireId, cda: g.cda * fx.drag, maxLean: g.lean * fx.lean * D, leanRate: g.rate * fx.steer * clamp(1.18 - (kg - 150) / 700, 0.7, 1.25), steerMax: g.steer * D, stability: fx.stability, loud: fx.loud, topKmh: b.top,
   };
 }

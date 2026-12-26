@@ -1,6 +1,6 @@
 import { clamp, fbm, lerp, noise2, Path, ridged, rng, smooth, type P2 } from '../core/math';
 import { Surf } from '../sim/surfaces';
-import { Features as F, LAYER, makeCourse, placeFeatures, stampTrack, Terrain, World, type Course, type Progress } from './World';
+import { Features as F, LAYER, makeCourse, placeFeatures, stampTrack, Terrain, World, Zones, type Course, type Progress } from './World';
 
 export interface Stand { x: number; z: number; yaw: number; w: number; rows: number; }
 const P = (...a: number[]): P2[] => { const o: P2[] = []; for (let i = 0; i < a.length; i += 2) o.push({ x: a[i], z: a[i + 1] }); return o; };
@@ -59,6 +59,9 @@ export class MotocrossPark extends World {
     const trail = new Path(P(-60, -200, -120, -260, -60, -330, -90, -400, -40, -470, -90, -550, -40, -620, -110, -660, -260, -650, -330, -590, -300, -500, -380, -440, -340, -350, -400, -280, -310, -230, -200, -200), true, 0.5);
     stampTrack(t, trail, { width: 4.2, layer: LAYER.dirt, feather: 9, smooth: 12, berm: 0.5 });
     for (let s = 60; s < trail.length; s += 38 + r() * 50) { const p = trail.at(s); if (Math.abs(p.x + 175) < 24) continue; if (r() < 0.4) this.log(p.x, p.z, Math.atan2(p.tx, p.tz), 2.8, 0.13 + r() * 0.08); else this.boulder(p.x + (r() - 0.5) * 3, p.z + (r() - 0.5) * 3, 0.5, 0.16, r()); }
+    // roots, sticks and gravel on the ridge trail; braking holes on the paddock road side of it
+    for (let s = 22; s < trail.length; s += 9 + r() * 22) { const p = trail.at(s), a = Math.atan2(p.tx, p.tz) + (r() - 0.5) * 1.1, o = (r() - 0.5) * 1.6, x = p.x + p.tz * o, z = p.z - p.tx * o; if (r() < 0.55) for (let k = 0, m = 1 + Math.floor(r() * 3); k < m; k++) this.root(x + p.tx * k * 0.45, z + p.tz * k * 0.45, a + (r() - 0.5) * 0.4, 0.7 + r() * 0.9, 0.035 + r() * 0.045); else if (r() < 0.6) this.branch(x, z, a, 0.4 + r() * 0.6, 0.016 + r() * 0.02); else this.pothole(x, z, 0.3 + r() * 0.25, 0.05 + r() * 0.06); }
+    this.zones = new Zones(t); this.zones.gravel(trail, 0.3, 0.42, 2); this.zones.gravel(trail, 0.7, 0.84, 2); this.zones.gravel(hill, 0.25, 0.4, 5); this.zones.paintMud(41);
     await prog(0.72, 'Timing gates');
     const C = (c: Parameters<typeof makeCourse>[1]) => { const k = makeCourse(this, c); this.courses.push(k); return k; };
     const cn = C({ id: 'mx-national', name: 'Red Mesa National', kind: 'circuit', type: 'mx', path: nat, width: 9.5, laps: 3, desc: 'Outdoor motocross with big tabletops, doubles and deep berms.' });

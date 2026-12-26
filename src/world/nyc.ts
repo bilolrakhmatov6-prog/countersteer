@@ -1,6 +1,6 @@
 import land from '../data/nyc-land.json';
 import { clamp, hash2, lerp, noise2, Path, rng, smooth, type P2 } from '../core/math';
-import type { GroundHit } from '../sim/Motorcycle';
+import { newHit, type GroundHit } from '../sim/Motorcycle';
 import { Surf } from '../sim/surfaces';
 import { LAYER, makeCourse, makeDeck, Terrain, World, type Progress } from './World';
 
@@ -65,7 +65,7 @@ export class NewYork extends World {
     for (let k = 0; k < n * n; k++) { const s = this.sdf[k]; if (s > 0 && (s < 15 || (inside[k] === this.boroNames.indexOf('New Jersey') && t.o + (k % n) * t.cell < -1880))) t.setLayer(k, LAYER.grass, 1); }
     for (const p of this.parks) this.paint(p.x, p.z, Math.hypot(p.a, p.b), (x, z) => this.inPark(p, x, z, 4), LAYER.grass);
     for (let k = 0; k < n * n; k++) { const s = this.sdf[k], x = t.o + (k % n) * t.cell, z = t.o + Math.floor(k / n) * t.cell; if (s > 0 && s < 26 && z > 2700 && x > -900 && x < 3700 && this.sd(x, z + 60) < 0) t.setLayer(k, LAYER.sand, 1); }
-    this.raise(); await prog(0.6, 'Hanging bridges'); this.hangBridges(); this.graph(); await prog(0.72, 'Painting streets'); this.plantCity(); this.makeCourses(); await prog(0.85, 'Opening the city');
+    this.raise(); await prog(0.6, 'Hanging bridges'); this.hangBridges(); this.graph(); await prog(0.72, 'Painting streets'); this.plantCity(); this.makeCourses(); this.potholes(); await prog(0.85, 'Opening the city');
   }
   private paint(x: number, z: number, r: number, f: (x: number, z: number) => boolean, layer: number) { const t = this.terrain; for (let j = Math.max(0, Math.floor((z - r - t.o) / t.cell)); j <= Math.min(t.n - 1, (z + r - t.o) / t.cell); j++) for (let i = Math.max(0, Math.floor((x - r - t.o) / t.cell)); i <= Math.min(t.n - 1, (x + r - t.o) / t.cell); i++) { const px = t.o + i * t.cell, pz = t.o + j * t.cell; if (this.sdf[j * t.n + i] > 0 && f(px, pz)) t.setLayer(j * t.n + i, layer, 1); } }
   inPark(p: Park, x: number, z: number, m = 0) { const c = Math.cos(p.yaw), s = Math.sin(p.yaw), dx = x - p.x, dz = z - p.z, u = Math.abs(dx * c + dz * s), v = Math.abs(dx * s - dz * c); return p.rect ? u < p.a + m && v < p.b + m : (u / (p.a + m)) ** 2 + (v / (p.b + m)) ** 2 < 1; }
@@ -162,6 +162,11 @@ export class NewYork extends World {
     const pts: P2[] = [], c = [[i, j], [i, j + nv], [i + nu, j + nv], [i + nu, j]].map(([a, b]) => ({ u: a * g.A, v: b * g.S }));
     for (let k = 0; k < 4; k++) { const a = c[k], b = c[(k + 1) % 4], L = Math.hypot(b.u - a.u, b.v - a.v), du = (b.u - a.u) / L, dv = (b.v - a.v) / L, m = Math.max(1, Math.round((L - 2 * R) / 45)); for (let s = 0; s <= m; s++) { const d = R + (L - 2 * R) * s / m; pts.push(this.gridPt(g, a.u + du * d, a.v + dv * d)); } const e = c[(k + 2) % 4], L2 = Math.hypot(e.u - b.u, e.v - b.v), eu = (e.u - b.u) / L2, ev = (e.v - b.v) / L2; pts.push(this.gridPt(g, b.u - du * 3.8 + eu * 3.8, b.v - dv * 3.8 + ev * 3.8)); }
     return new Path(pts, true, 1);
+  }
+  /** Worn-out asphalt: potholes scattered over the streets, kept off bridges and pavements. */
+  private potholes() {
+    const r = rng(311), o = newHit(); let n = 0; for (let i = 0; i < 9000 && n < 520; i++) { const c = this.courses[Math.floor(r() * this.courses.length)], p = c.path.at(r() * c.path.length), l = (r() - 0.5) * c.width * 0.9, x = p.x + p.tz * l, z = p.z - p.tx * l; if (this.solids.at(x, z)?.some((k) => { const s = this.solids.items[k]; return Math.hypot(s.x - x, s.z - z) < (s.shape === 'hole' ? 14 : 1 + Math.hypot(s.hx, s.hz)); })) continue; if (this.decks.some((d) => x > d.minX && x < d.maxX && z > d.minZ && z < d.maxZ && d.path.nearest(x, z).d < d.half + 1)) continue;
+      this.query(x, 60, z, o); if (o.surf !== Surf.Asphalt || Math.abs(o.h - this.groundY(x, z)) > 0.01 || o.ny < 0.998) continue; this.pothole(x, z, 0.28 + r() * 0.3, 0.035 + r() * 0.05); n++; }
   }
   private makeCourses() {
     const C = (id: string, name: string, path: Path, kind: 'circuit' | 'sprint', laps: number, width: number, desc: string) => this.courses.push(makeCourse(this, { id: 'ny-' + id, name, kind, type: 'city', path, width, laps, desc }));
