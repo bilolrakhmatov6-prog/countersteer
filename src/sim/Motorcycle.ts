@@ -339,6 +339,8 @@ export class Motorcycle {
     this.riderShift = damp(this.riderShift, clamp((W ? wb : 0) + c.shift + clamp(-this.gLong * 0.35, -0.4, 0.4), -1, 1), 7, dt);
     // ---- aero
     const wnd = v2.copy(this.vel).sub(this.ground.wind), sp = wnd.length(); this.F.addScaledVector(wnd, -0.5 * RHO * s.cda * (this.c.throttle > 0.95 && av > 35 ? 0.9 : 1) * sp);
+    // ---- feet down and rear brake held while the engine is being started
+    if (on && !this.running && grounded && av < 1.6 && c.reverse < 0.5) { this.F.addScaledVector(this.fwd, -m * clamp(v * 9, -3, 3)); this.clutch = 0; for (const w of this.wheels) w.w = damp(w.w, 0, 8, dt); }
     // ---- paddling backwards with the feet
     if (on && c.reverse > 0.5 && av < 3.2 && v < 0.5 && grounded) { const top = s.quad ? 3 : 1.5; this.F.addScaledVector(this.fwd, -m * 2.2 * clamp((v + top) / 0.6)); for (const w of this.wheels) w.w = v / w.R; } 
     const F = this.F, T = this.T;
