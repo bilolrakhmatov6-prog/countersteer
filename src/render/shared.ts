@@ -3,10 +3,10 @@ import { POOL_N, POOL_SIZE, poolTile } from '../world/World';
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 export interface QualitySpec { pixelRatio: number; msaa: number; shadow: number; shadowRange: number; grass: number; grassRange: number; treeNear: number; treeFar: number; ao: boolean; bloom: boolean; blur: boolean; particles: number; lod: number; rain: number; env: number; peds: number; cars: number; view: number; }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { pixelRatio: 0.75, msaa: 0, shadow: 1024, shadowRange: 45, grass: 0, grassRange: 0, treeNear: 45, treeFar: 700, ao: false, bloom: false, blur: false, particles: 250, lod: 0.6, rain: 1500, env: 64, peds: 12, cars: 14, view: 1800 },
-  medium: { pixelRatio: 1, msaa: 2, shadow: 2048, shadowRange: 60, grass: 14000, grassRange: 32, treeNear: 75, treeFar: 1100, ao: false, bloom: true, blur: true, particles: 600, lod: 0.85, rain: 4000, env: 128, peds: 30, cars: 26, view: 3200 },
-  high: { pixelRatio: 1.25, msaa: 4, shadow: 3072, shadowRange: 75, grass: 42000, grassRange: 48, treeNear: 110, treeFar: 1700, ao: false, bloom: true, blur: true, particles: 1200, lod: 1.1, rain: 8000, env: 256, peds: 55, cars: 40, view: 6000 },
-  ultra: { pixelRatio: 2, msaa: 4, shadow: 4096, shadowRange: 95, grass: 95000, grassRange: 62, treeNear: 160, treeFar: 3000, ao: true, bloom: true, blur: true, particles: 2200, lod: 1.6, rain: 14000, env: 256, peds: 80, cars: 60, view: 9000 },
+  low: { pixelRatio: 0.75, msaa: 0, shadow: 1024, shadowRange: 45, grass: 0, grassRange: 0, treeNear: 45, treeFar: 700, ao: false, bloom: false, blur: false, particles: 500, lod: 0.6, rain: 1500, env: 64, peds: 12, cars: 14, view: 1800 },
+  medium: { pixelRatio: 1, msaa: 2, shadow: 2048, shadowRange: 60, grass: 14000, grassRange: 32, treeNear: 75, treeFar: 1100, ao: false, bloom: true, blur: true, particles: 1000, lod: 0.85, rain: 4000, env: 128, peds: 30, cars: 26, view: 3200 },
+  high: { pixelRatio: 1.25, msaa: 4, shadow: 3072, shadowRange: 75, grass: 42000, grassRange: 48, treeNear: 110, treeFar: 1700, ao: false, bloom: true, blur: true, particles: 1800, lod: 1.1, rain: 8000, env: 256, peds: 55, cars: 40, view: 6000 },
+  ultra: { pixelRatio: 2, msaa: 4, shadow: 4096, shadowRange: 95, grass: 95000, grassRange: 62, treeNear: 160, treeFar: 3000, ao: true, bloom: true, blur: true, particles: 2800, lod: 1.6, rain: 14000, env: 256, peds: 80, cars: 60, view: 9000 },
 };
 /** Uniforms shared by every patched material. */
 export const U = {
